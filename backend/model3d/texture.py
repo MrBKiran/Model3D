@@ -12,12 +12,16 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageFilter
+from scipy.ndimage import gaussian_filter, median_filter
 from scipy.spatial import cKDTree
+from skimage.registration import optical_flow_tvl1
 
 MAX_TEXTURE = 2048
 WHITE_ROWS = 64  # a blank strip below the photo, for surfaces the camera never saw
 MIN_OUTLINE_MATCH = 0.72  # below this the camera estimate is not trusted
-MIN_BLEND_MATCH = 0.85
+MIN_BLEND_MATCH = 0.8  # lower would risk ghosting even after the fine alignment
+MIN_BLEND_LIKENESS = 0.3  # outlines alone can fit by chance: the colours must agree too
+FLOW_SIZE = 768  # the fine alignment runs on pictures no larger than this
 
 
 @dataclass
@@ -396,11 +400,65 @@ def _bilinear(image: np.ndarray, px: np.ndarray) -> np.ndarray:
     return top * (1 - fy) + bottom * fy
 
 
+def _render(px, depth, faces, uvs, base: Image.Image, width: int, height: int):
+    """The textured model as the camera sees it: (colours, which pixels it covers, depths)."""
+    nearest = depth_buffer(px, depth, faces, width, height)
+    shown = np.zeros((height, width, 3), dtype=np.float32)
+    covered = np.zeros((height, width), dtype=bool)
+    for face, x, y, weights in _raster(px[faces], width, height):
+        corners = faces[face]
+        front = (depth[corners] * weights).sum(axis=1) <= nearest[y, x] + 1e-6
+        x, y, corners, weights = x[front], y[front], corners[front], weights[front]
+        shown[y, x] = sample_texture(base, (uvs[corners] * weights[..., None]).sum(axis=1))
+        covered[y, x] = True
+    return shown, covered, nearest
+
+
+def _likeness(view: np.ndarray, covered: np.ndarray, photo: np.ndarray, inside: np.ndarray) -> float:
+    """How well the two pictures agree, shrunk first so that small offsets do not matter."""
+    step = max(1, max(covered.shape) // 128)
+    size = (covered.shape[1] // step, covered.shape[0] // step)
+
+    def shrink(rgb, mask):
+        kept = np.where(mask[..., None], rgb, 0.0).astype(np.float32)
+        return np.stack([np.asarray(Image.fromarray(kept[..., i], "F").resize(size, Image.BOX)) for i in range(3)], axis=2)
+
+    both = np.asarray(Image.fromarray(((covered & inside) * 1.0).astype(np.float32), "F").resize(size, Image.BOX)) > 0.99
+    if both.sum() < 50:
+        return 0.0
+    return _correlation(shrink(view, covered)[both], shrink(photo, inside)[both])
+
+
+def _fine_align(view: np.ndarray, covered: np.ndarray, photo: np.ndarray, inside: np.ndarray) -> np.ndarray:
+    """Where in the photo each pixel of the rendered view really is: (h, w, 2) offsets in x, y.
+
+    A generated shape never matches the photo exactly. Without this, lettering and edges
+    would be painted a few pixels off. Uses dense optical flow between the two pictures.
+    """
+    height, width = covered.shape
+    scale = min(1.0, FLOW_SIZE / max(height, width))
+    size = (max(16, round(width * scale)), max(16, round(height * scale)))
+
+    def grey(rgb, mask):
+        level = rgb.mean(axis=2)
+        level = (level - level[mask].mean()) / max(float(level[mask].std()), 1e-3)
+        level = np.where(mask, level, 0.0).astype(np.float32)
+        return np.asarray(Image.fromarray(level, "F").resize(size, Image.BILINEAR))
+
+    rows, cols = optical_flow_tvl1(grey(view, covered), grey(photo, inside), attachment=8)
+    limit = 0.035 * max(size)  # a larger move means the flow latched onto something else
+    offsets = []
+    for part, full in ((cols, width / size[0]), (rows, height / size[1])):
+        part = gaussian_filter(median_filter(np.clip(part, -limit, limit), 5), 1.5).astype(np.float32)
+        offsets.append(np.asarray(Image.fromarray(part, "F").resize((width, height), Image.BILINEAR)) * full)
+    return np.stack(offsets, axis=2)
+
+
 @dataclass
 class Blended:
-    image: Image.Image  # the model's own texture with the photo laid over the side it shows
+    image: Image.Image | None  # the model's texture with the photo on the side it shows; None if skipped
     outline_match: float
-    covered: float  # share of the used texels that took colour from the photo
+    covered: float = 0.0  # share of the used texels that took colour from the photo
 
 
 def blend_photo(
@@ -409,9 +467,9 @@ def blend_photo(
 ) -> Blended | None:
     """Paint the photo into a model's existing texture, on the surfaces the camera saw.
 
-    Unlike `project_photo`, the mesh and its texture layout are kept, so everything the
-    camera did not see is exactly as the model made it. Returns None if the camera cannot
-    be found reliably.
+    Unlike `project_photo`, the mesh and its texture layout are kept. Surfaces the camera
+    did not see only have their overall tone moved to the photo's. Returns None if there
+    is no outline to match; `image` is None if the camera cannot be found reliably.
     """
     rgba = _subject(photo)
     if rgba is None:
@@ -420,19 +478,27 @@ def blend_photo(
     camera, overlap = fit_camera(*surface_samples(points, faces, sample_texture(base, uvs)), rgba)
     # Stricter than for TripoSR: this texture is already sharp, and a poor fit would ghost it.
     if overlap < MIN_BLEND_MATCH:
-        return None
+        return Blended(None, float(overlap))
 
     width, height = rgba.size
     flat, depth = camera.view(points)
     px = camera.pixels(flat)
-    nearest = depth_buffer(px, depth, faces, width, height)
+    view, on_model, nearest = _render(px, depth, faces, uvs, base, width, height)
     turned = points @ camera.rotation().T
     turned_normals = np.asarray(normals, dtype=np.float64) @ camera.rotation().T
     colors = _bleed(np.asarray(rgba)).astype(np.float32)
     mask = np.asarray(rgba.getchannel("A").filter(ImageFilter.MinFilter(5))) > 127
+    if _likeness(view, on_model, colors / 255.0, mask) < MIN_BLEND_LIKENESS:
+        return Blended(None, float(overlap))
+    offsets = _fine_align(view, on_model, colors / 255.0, mask)
+    # The generated colours can be darker or warmer than the photo. Move the whole texture
+    # to the photo's tone, so the side taken from the photo does not stand out.
+    both = on_model & mask
+    tone = np.clip(np.median(colors[both] - view[both] * 255.0, axis=0), -30, 30) if both.any() else 0.0
 
     mode = "RGBA" if "A" in base.getbands() else "RGB"
     texels = np.asarray(base.convert(mode)).copy()
+    texels[..., :3] = np.clip(texels[..., :3] + tone, 0, 255).astype(np.uint8)
     atlas_height, atlas_width = texels.shape[:2]
     used = np.zeros((atlas_height, atlas_width), dtype=bool)
     painted = np.zeros((atlas_height, atlas_width), dtype=bool)
@@ -448,7 +514,10 @@ def blend_photo(
         # Fade in from grazing angles, where one photo pixel is smeared over many texels.
         share = np.clip(((normal * towards).sum(axis=1) - 0.2) / 0.35, 0, 1)
         pixel = np.clip(np.floor(at).astype(np.int64), 0, (width - 1, height - 1))
-        share[(z > nearest[pixel[:, 1], pixel[:, 0]] + 0.012) | ~mask[pixel[:, 1], pixel[:, 0]]] = 0
+        share[z > nearest[pixel[:, 1], pixel[:, 0]] + 0.012] = 0
+        at = at + offsets[pixel[:, 1], pixel[:, 0]]  # the same spot in the photo
+        found = np.clip(np.floor(at).astype(np.int64), 0, (width - 1, height - 1))
+        share[~mask[found[:, 1], found[:, 0]]] = 0
         take = share > 0
         x, y, share = x[take], y[take], share[take][:, None]
         texels[y, x, :3] = np.round(

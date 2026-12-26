@@ -66,10 +66,11 @@ class Status:
             self._publish()
 
 
-def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int) -> tuple[bytes, tuple, float | None]:
+def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int) -> tuple[bytes, tuple, float | None, bool]:
     """Every side of the object from TRELLIS.2, then the photo itself on the side it shows.
 
-    Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match).
+    Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match, whether
+    the photo was laid on).
     """
     subject, raw = directory / "full_input.png", directory / "full.glb"
     image.save(subject)
@@ -86,18 +87,22 @@ def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int
             blended = texture.blend_photo(vertices, faces, uvs, base, image, normals)
             if blended is None:
                 return data, None
+            if blended.image is None:
+                log.info("Photo detail skipped: outline match %.3f", blended.outline_match)
+                return data, blended.outline_match
             return meshio.replace_base_color(data, blended.image), blended.outline_match
         except Exception:  # an extra: without it the model keeps the generated texture
             log.warning("The full 3D model keeps its own texture\n%s", traceback.format_exc())
             return data, None
 
+    generated = data
     data, match = timed("adding_photo_detail", add_photo_detail)
     model = meshio.read_textured_glb(data)
     if model is None:
         raise ValueError("Full 3D produced a model without a texture. Its log is in the job's folder.")
     vertices, faces, uvs, base = model
     raw.unlink()
-    return data, (vertices, faces, texture.sample_texture(base, uvs)), match
+    return data, (vertices, faces, texture.sample_texture(base, uvs)), match, data != generated
 
 
 def process_job(
@@ -150,8 +155,9 @@ def process_job(
         if whole:
             engine.release()  # the other program needs the GPU memory
             seed = secrets.randbelow(2**31)  # a new one each time, so trying again differs
-            data, drawn, match = build_full_3d(full or Trellis(store.settings), image, directory, timed, seed)
-            finish(timed("exporting", lambda: save(data, drawn)), FULL_3D, None, match, seed=seed)
+            data, drawn, match, added = build_full_3d(full or Trellis(store.settings), image, directory, timed, seed)
+            saved = timed("exporting", lambda: save(data, drawn))
+            finish(saved, FULL_3D, None, match, seed=seed, photo_detail=added)
             return
 
         framed = frame_on_grey(image)

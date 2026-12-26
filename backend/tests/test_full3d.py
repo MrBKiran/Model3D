@@ -7,7 +7,7 @@ from io import BytesIO
 import numpy as np
 import pytest
 import trimesh
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from conftest import FakeEngine, photo, submit
 from model3d import meshio, texture
@@ -70,6 +70,42 @@ def test_photo_is_painted_into_the_texture_it_already_has():
     assert error(after) < 0.5 * error(before)  # the seen side now looks like the photo
 
 
+def test_detail_lands_in_place_when_the_shape_is_a_little_off():
+    vertices, faces, uvs, image, shape, shape_faces, colors = textured_l_shape()
+    # A chequered pattern, so that there is detail to misplace.
+    check = (np.floor(shape[shape_faces].mean(axis=1) / 0.22).sum(axis=1) % 2).astype(np.float32)
+    pattern = colors[shape_faces].mean(axis=1) * (0.45 + 0.55 * check[:, None])
+    centres = uvs[faces].mean(axis=1)
+    atlas = np.asarray(image).copy()
+    for index in range(len(shape_faces)):
+        x, y = index % (1024 // 12) * 12, index // (1024 // 12) * 12
+        atlas[y : y + 12, x : x + 12] = np.round(pattern[index] * 255)
+    image = Image.fromarray(atlas)
+    # The photo shows a slightly different shape from the one the generator made.
+    bent = shape.copy()
+    bent[:, 0] += 0.05 * np.sin(shape[:, 1] * 3.0)
+    bent[:, 1] += 0.045 * np.sin(shape[:, 0] * 3.0)
+    loose = bent[shape_faces].reshape(-1, 3)
+    picture = render(
+        loose, np.arange(len(loose)).reshape(-1, 3), np.repeat(pattern, 3, axis=0),
+        texture.Camera(azimuth=34, elevation=27, roll=0, distance=2.5), size=640,
+    )
+
+    blended = texture.blend_photo(vertices, faces, uvs, image, picture, meshio.vertex_normals(vertices, faces))
+
+    assert blended is not None and blended.image is not None
+    # Without the fine alignment this error is about 0.03.
+    assert np.abs(texture.sample_texture(blended.image, centres) - pattern).mean() < 0.01
+
+
+def test_a_photo_that_does_not_fit_the_model_is_not_painted():
+    vertices, faces, uvs, image, *_ = textured_l_shape()
+    disc = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(disc).ellipse((30, 30, 270, 270), fill=(200, 40, 40, 255))
+    result = texture.blend_photo(vertices, faces, uvs, image, disc, meshio.vertex_normals(vertices, faces))
+    assert result is not None and result.image is None
+
+
 def test_new_texture_keeps_the_rest_of_the_glb():
     data = textured_glb()
     red = Image.new("RGB", (64, 64), (255, 0, 0))
@@ -102,6 +138,7 @@ def test_full_3d_job(client, settings, store, tmp_path):
     job = client.get(f"/api/jobs/{job_id}").json()
     assert (job["state"], job["preset_used"]) == ("ready", "full"), job["error"]
     assert "generating_all_sides" in job["stats"]["seconds"] and job["stats"]["seed"] >= 0
+    assert job["stats"]["photo_detail"] in (True, False)
     served = client.get(f"/api/jobs/{job_id}/model").content
     assert meshio.validate_glb(served)[1] == job["triangles"]
     assert next(iter(trimesh.load(BytesIO(served), file_type="glb").geometry.values())).visual.uv is not None
