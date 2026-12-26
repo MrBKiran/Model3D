@@ -1,12 +1,12 @@
 # Test report, 26 December 2026
 
-**No NVIDIA GPU was used. Nothing below measures the RTX 5050.** Run
-`python scripts/verify_gpu.py` on that machine to get the first real GPU numbers.
+The GPU pipeline was verified on the RTX 5050 laptop (section 4). Sections 1 to 3 were
+run without any NVIDIA GPU and say nothing about it.
 
 Test machine: a cloud Linux container with 4 virtual CPUs and 16 GB of RAM, Python
 3.12.3, PyTorch 2.11.0 running on the CPU, and headless Chromium.
 
-There are three kinds of evidence here, kept apart on purpose.
+There are four kinds of evidence here, kept apart on purpose.
 
 ## 1. Automated tests (stand-in engine, no TripoSR)
 
@@ -71,11 +71,34 @@ between two samplings of one mesh, object size 0.78) and vertex colours differed
 about 1% of full scale. Reconstruction took about 33 minutes, which reflects the
 emulator and says nothing about speed on a real GPU.
 
+## 4. Real GPU: RTX 5050 Laptop
+
+Windows 11, Python 3.12.10, PyTorch 2.11.0+cu128, driver 610.91, 8151 MiB of VRAM.
+
+The first run failed on every image during mesh extraction: the marching cubes
+stand-in returned vertices on the CPU while the model was on the GPU. Commit a39571e
+fixes it, with a regression test. CPU runs could not show this.
+
+`scripts/verify_gpu.py` at that commit, outside network blocked (model load 10.1 s):
+
+| Image | Preset | Total | Peak VRAM | Vertices | Triangles | GLB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Chair | Standard 256 | 8.0 s | 2381 MB | 39,946 | 79,896 | 2.2 MB |
+| Teapot | Standard 256 | 6.7 s | 2381 MB | 40,562 | 81,124 | 2.3 MB |
+
+Totals add up cutout, reconstruction, meshing and export. The split the script prints
+between reconstruction and meshing is not reliable on a GPU, because GPU work is
+queued and only waited for during meshing.
+
+The thumbnails looked like the chair and the teapot. The teapot, a glossy source
+photo, has some grey patches. The app then started, and `/api/health` reported the
+worker ready on the RTX 5050.
+
 ## Not tested
 
-- Any real GPU: speed, peak VRAM, and the out-of-memory retry on real hardware.
-- Windows. The scripts were written for it but only run on Linux.
-- Chrome or Edge with a real GPU, and phones.
+- A generation through the web page on the RTX 5050, and a real photo of the owner's.
+- The out-of-memory retry on real hardware.
+- The browser mode in Chrome or Edge with a real GPU, and on phones.
 - Publishing to GitHub Pages. The workflow has never been run.
 - Opening a GLB in Blender. Files were checked with trimesh and three.js.
 - Paste, drag and drop, and fullscreen were not automated.
