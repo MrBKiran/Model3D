@@ -141,7 +141,9 @@ export default function ViewportPanel({ job, loadModel }: Props) {
           <Chip>
             {job.sample
               ? 'Sample: a hand-built toy truck, not made from a photo.'
-              : `Colour is stored per vertex · ${job.presetUsed === 'draft' ? 'Draft' : 'Standard'} preset${
+              : job.presetUsed === 'full'
+                ? 'Full 3D · the sides the photo does not show are made up by the model'
+                : `Colour is stored per vertex · ${job.presetUsed === 'draft' ? 'Draft' : 'Standard'} preset${
                   job.preset !== job.presetUsed ? ' (retried after running out of memory)' : ''
                 }`}
           </Chip>

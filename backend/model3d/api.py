@@ -19,9 +19,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import cutout
-from .config import MAX_IMAGE_PIXELS, MAX_PENDING_JOBS, MAX_UPLOAD_BYTES, PRESETS, Settings, apply_cache_env
+from .config import (
+    FULL_3D,
+    MAX_IMAGE_PIXELS,
+    MAX_PENDING_JOBS,
+    MAX_UPLOAD_BYTES,
+    PRESETS,
+    Settings,
+    apply_cache_env,
+)
 from .db import LOCAL_OWNER, Store
 from .images import UploadError, decode_upload
+from .trellis import SETUP_HINT, Trellis
 
 LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "::1"}
 JOB_ID = re.compile(r"[0-9a-f]{32}")
@@ -117,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "worker": worker,
             "engines": [worker["engine"]] if worker.get("engine") and worker["state"] != "offline" else [],
             "queue_length": store.pending_count(),
+            "full_3d": Trellis(settings).available(),
             "limits": {
                 "max_upload_bytes": MAX_UPLOAD_BYTES,
                 "max_image_pixels": MAX_IMAGE_PIXELS,
@@ -150,8 +160,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_key: str = Form(...),
         name: str = Form(""),
     ):
-        if preset not in PRESETS:
+        if preset not in PRESETS and preset != FULL_3D:
             raise HTTPException(422, "Unknown quality preset.")
+        if preset == FULL_3D and not Trellis(settings).available():
+            raise HTTPException(422, SETUP_HINT)
         if not REQUEST_KEY.fullmatch(request_key):
             raise HTTPException(422, "Invalid request key.")
         existing = store.find_by_key(LOCAL_OWNER, request_key)

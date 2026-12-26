@@ -61,6 +61,7 @@ def settings(tmp_path):
         data_dir=tmp_path / "data",
         weights_dir=tmp_path / "weights",
         vendor_dir=tmp_path / "vendor",
+        trellis_dir=tmp_path / "trellis",
         frontend_dist=tmp_path / "no-frontend",
     )
 

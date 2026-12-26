@@ -19,6 +19,7 @@ interface ApiJob {
 
 interface Health {
   app: string
+  full_3d?: boolean
   worker: { state: string; detail?: string; gpu?: string | null }
 }
 
@@ -51,6 +52,7 @@ export const serverBackend: Backend = {
   presets: [
     { id: 'draft', label: 'Draft', hint: 'Coarser mesh, needs less GPU memory' },
     { id: 'standard', label: 'Standard', hint: 'Finer mesh' },
+    { id: 'full', label: 'Full 3D', hint: 'Builds every side, not only what the photo shows. Takes a few minutes.' },
   ],
 
   async status(): Promise<Status> {
@@ -64,7 +66,8 @@ export const serverBackend: Backend = {
     if (state === 'ready' || state === 'busy') {
       // Without a GPU the worker only runs when CPU mode was asked for; say so.
       const label = state === 'busy' ? 'Busy' : gpu ? 'Local GPU ready' : 'Ready on CPU (slow)'
-      return { label, tone: state === 'busy' ? 'busy' : gpu ? 'ok' : 'warn', detail: gpu ?? 'No GPU: generation runs on the CPU and is slow.' }
+      const detail = gpu ?? 'No GPU: generation runs on the CPU and is slow.'
+      return { label, tone: state === 'busy' ? 'busy' : gpu ? 'ok' : 'warn', detail, fullAvailable: health.full_3d }
     }
     if (state === 'loading') return { label: 'Loading model', tone: 'busy', detail }
     if (state === 'setup_required') return { label: 'Setup required', tone: 'warn', detail }

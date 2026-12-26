@@ -205,7 +205,7 @@ async function generate(id: string, image: Blob, preset: PresetId, removeBackgro
   }
 
   stage('extracting_mesh', 0)
-  const meshAt = (p: PresetId) => extractMesh(query, RESOLUTION[p], (done) => stage('extracting_mesh', done))
+  const meshAt = (p: PresetId) => extractMesh(query, RESOLUTION[p === 'draft' ? 'draft' : 'standard'], (done) => stage('extracting_mesh', done))
   let presetUsed = preset
   const mesh = await meshAt(preset).catch((error) => {
     if (preset === 'draft' || !outOfMemory(error)) throw error

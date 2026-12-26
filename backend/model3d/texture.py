@@ -205,14 +205,12 @@ def fit_camera(
     return best, best_overlap
 
 
-def depth_buffer(px: np.ndarray, depth: np.ndarray, faces: np.ndarray, width: int, height: int) -> np.ndarray:
-    """Nearest depth at every pixel, by rasterising every triangle."""
-    tri, tri_depth = px[faces], depth[faces]
+def _raster(tri: np.ndarray, width: int, height: int):
+    """Every pixel inside every triangle, in blocks: (face, x, y, barycentric weights)."""
     low = np.clip(np.floor(tri.min(axis=1)).astype(np.int64), 0, (width - 1, height - 1))
     high = np.clip(np.ceil(tri.max(axis=1)).astype(np.int64), 0, (width - 1, height - 1))
     span = high - low + 1
-    buffer = np.full(width * height, np.inf)
-    for start in range(0, len(faces), 20000):
+    for start in range(0, len(tri), 20000):
         part = slice(start, start + 20000)
         counts = span[part, 0] * span[part, 1]
         face = np.repeat(np.arange(len(counts)), counts)
@@ -228,8 +226,14 @@ def depth_buffer(px: np.ndarray, depth: np.ndarray, faces: np.ndarray, width: in
         wc = ((b[:, 0] - a[:, 0]) * (cy - a[:, 1]) - (cx - a[:, 0]) * (b[:, 1] - a[:, 1])) / area
         wa = 1 - wb - wc
         within = (wa >= -0.01) & (wb >= -0.01) & (wc >= -0.01)
-        values = (wa * tri_depth[part][face, 0] + wb * tri_depth[part][face, 1] + wc * tri_depth[part][face, 2])
-        np.minimum.at(buffer, y[within] * width + x[within], values[within])
+        yield face[within] + start, x[within], y[within], np.stack([wa, wb, wc], axis=1)[within]
+
+
+def depth_buffer(px: np.ndarray, depth: np.ndarray, faces: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Nearest depth at every pixel, by rasterising every triangle."""
+    buffer = np.full(width * height, np.inf)
+    for face, x, y, weights in _raster(px[faces], width, height):
+        np.minimum.at(buffer, y * width + x, (depth[faces[face]] * weights).sum(axis=1))
     return buffer.reshape(height, width)
 
 
@@ -264,6 +268,21 @@ def _match_colors(colors: np.ndarray, points: np.ndarray, gap: np.ndarray, seen_
     return np.clip(colors + near * local + (1 - near) * typical, 0, 1).astype(np.float32)
 
 
+def _subject(photo: Image.Image) -> Image.Image | None:
+    """The cut-out object with a small margin, or None if there is no usable outline."""
+    rgba = photo.convert("RGBA")
+    if np.asarray(rgba)[..., 3].min() > 250:
+        return None  # no cut-out, so there is no outline to match
+    left, top, right, bottom = rgba.getchannel("A").point(lambda v: 255 if v > 127 else 0).getbbox() or (0, 0, 0, 0)
+    if right - left < 32 or bottom - top < 32:
+        return None
+    margin = max(right - left, bottom - top) // 25 + 2
+    rgba = rgba.crop((left - margin, top - margin, right + margin, bottom + margin))
+    if max(rgba.size) > MAX_TEXTURE:
+        rgba.thumbnail((MAX_TEXTURE, MAX_TEXTURE), Image.LANCZOS)
+    return rgba
+
+
 @dataclass
 class Textured:
     vertices: np.ndarray
@@ -281,17 +300,9 @@ def project_photo(
     vertices: np.ndarray, faces: np.ndarray, colors: np.ndarray | None, photo: Image.Image, normals: np.ndarray
 ) -> Textured | None:
     """Return the textured mesh, or None if the camera cannot be found reliably."""
-    rgba = photo.convert("RGBA")
-    alpha = np.asarray(rgba)[..., 3]
-    if alpha.min() > 250:
-        return None  # no cut-out, so there is no outline to match
-    left, top, right, bottom = rgba.getchannel("A").point(lambda v: 255 if v > 127 else 0).getbbox() or (0, 0, 0, 0)
-    if right - left < 32 or bottom - top < 32:
+    rgba = _subject(photo)
+    if rgba is None:
         return None
-    margin = max(right - left, bottom - top) // 25 + 2
-    rgba = rgba.crop((left - margin, top - margin, right + margin, bottom + margin))
-    if max(rgba.size) > MAX_TEXTURE:
-        rgba.thumbnail((MAX_TEXTURE, MAX_TEXTURE), Image.LANCZOS)
     width, height = rgba.size
 
     points = normalise(np.asarray(vertices, dtype=np.float64))
@@ -362,4 +373,97 @@ def project_photo(
         preview=preview.astype(np.float32),
         outline_match=float(overlap),
         covered=float(area[seen].sum() / max(area.sum(), 1e-12)),
+    )
+
+
+def sample_texture(image: Image.Image, uvs: np.ndarray) -> np.ndarray:
+    """sRGB 0..1 colour at each glTF texture coordinate (origin at the top left)."""
+    data = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
+    height, width = data.shape[:2]
+    x = np.clip((uvs[:, 0] * width).astype(np.int64), 0, width - 1)
+    y = np.clip((uvs[:, 1] * height).astype(np.int64), 0, height - 1)
+    return data[y, x]
+
+
+def _bilinear(image: np.ndarray, px: np.ndarray) -> np.ndarray:
+    height, width = image.shape[:2]
+    at = np.clip(px - 0.5, 0, (width - 1.001, height - 1.001))
+    x, y = np.floor(at).astype(np.int64).T
+    fx, fy = (at - np.floor(at)).T[..., None]
+    top = image[y, x] * (1 - fx) + image[y, x + 1] * fx
+    bottom = image[y + 1, x] * (1 - fx) + image[y + 1, x + 1] * fx
+    return top * (1 - fy) + bottom * fy
+
+
+@dataclass
+class Blended:
+    image: Image.Image  # the model's own texture with the photo laid over the side it shows
+    outline_match: float
+    covered: float  # share of the used texels that took colour from the photo
+
+
+def blend_photo(
+    vertices: np.ndarray, faces: np.ndarray, uvs: np.ndarray, base: Image.Image,
+    photo: Image.Image, normals: np.ndarray,
+) -> Blended | None:
+    """Paint the photo into a model's existing texture, on the surfaces the camera saw.
+
+    Unlike `project_photo`, the mesh and its texture layout are kept, so everything the
+    camera did not see is exactly as the model made it. Returns None if the camera cannot
+    be found reliably.
+    """
+    rgba = _subject(photo)
+    if rgba is None:
+        return None
+    points = normalise(np.asarray(vertices, dtype=np.float64))
+    camera, overlap = fit_camera(*surface_samples(points, faces, sample_texture(base, uvs)), rgba)
+    if overlap < MIN_OUTLINE_MATCH:
+        return None
+
+    width, height = rgba.size
+    flat, depth = camera.view(points)
+    px = camera.pixels(flat)
+    nearest = depth_buffer(px, depth, faces, width, height)
+    turned = points @ camera.rotation().T
+    turned_normals = np.asarray(normals, dtype=np.float64) @ camera.rotation().T
+    colors = _bleed(np.asarray(rgba)).astype(np.float32)
+    mask = np.asarray(rgba.getchannel("A").filter(ImageFilter.MinFilter(5))) > 127
+
+    mode = "RGBA" if "A" in base.getbands() else "RGB"
+    texels = np.asarray(base.convert(mode)).copy()
+    atlas_height, atlas_width = texels.shape[:2]
+    used = np.zeros((atlas_height, atlas_width), dtype=bool)
+    painted = np.zeros((atlas_height, atlas_width), dtype=bool)
+    for face, x, y, weights in _raster(uvs[faces] * (atlas_width, atlas_height), atlas_width, atlas_height):
+        used[y, x] = True
+        corners = faces[face]
+        at, z = camera.view((points[corners] * weights[..., None]).sum(axis=1))
+        at = camera.pixels(at)
+        normal = (turned_normals[corners] * weights[..., None]).sum(axis=1)
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+        towards = np.array([0, 0, camera.distance]) - (turned[corners] * weights[..., None]).sum(axis=1)
+        towards /= np.linalg.norm(towards, axis=1, keepdims=True)
+        # Fade in from grazing angles, where one photo pixel is smeared over many texels.
+        share = np.clip(((normal * towards).sum(axis=1) - 0.2) / 0.35, 0, 1)
+        pixel = np.clip(np.floor(at).astype(np.int64), 0, (width - 1, height - 1))
+        share[(z > nearest[pixel[:, 1], pixel[:, 0]] + 0.012) | ~mask[pixel[:, 1], pixel[:, 0]]] = 0
+        take = share > 0
+        x, y, share = x[take], y[take], share[take][:, None]
+        texels[y, x, :3] = np.round(
+            texels[y, x, :3] * (1 - share) + _bilinear(colors, at[take]) * share
+        ).astype(np.uint8)
+        painted[y, x] = True
+    if not painted.any():
+        return None
+
+    # Carry new colours a little past each texture island, so no old colour shows at its rim.
+    around = np.zeros((atlas_height, atlas_width, 4), dtype=np.uint8)
+    around[..., :3] = texels[..., :3]
+    around[..., 3] = np.where(used, 255, 0)
+    spread = _bleed(around, rounds=4)
+    texels[~used, :3] = spread[~used]
+    return Blended(
+        image=Image.fromarray(texels, mode),
+        outline_match=float(overlap),
+        covered=float(painted.sum() / max(used.sum(), 1)),
     )

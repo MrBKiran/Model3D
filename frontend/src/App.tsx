@@ -185,6 +185,7 @@ export default function App({ backend }: { backend: Backend }) {
         <section aria-label="Create" className={`${visible('create')} w-full min-h-0 border-border bg-surface lg:block lg:w-[300px] lg:shrink-0 lg:border-r`}>
           <CreatePanel
             backend={backend}
+            fullAvailable={status.fullAvailable}
             onCreated={(id) => {
               select(id)
               setSearch('')

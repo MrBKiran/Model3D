@@ -137,6 +137,71 @@ def validate_glb(data: bytes) -> tuple[int, int]:
     return vertices, triangles
 
 
+def read_textured_glb(data: bytes):
+    """(vertices, faces, uvs, base colour image) of a one-mesh textured GLB, else None.
+
+    Vertices are where the viewer shows them; texture coordinates keep glTF's top-left origin.
+    """
+    scene = trimesh.load(BytesIO(data), file_type="glb", process=False)
+    nodes = list(scene.graph.nodes_geometry)
+    if len(nodes) != 1:
+        return None
+    transform, name = scene.graph[nodes[0]]
+    mesh = scene.geometry[name]
+    uv = getattr(mesh.visual, "uv", None)
+    image = getattr(getattr(mesh.visual, "material", None), "baseColorTexture", None)
+    if uv is None or image is None:
+        return None
+    vertices = trimesh.transformations.transform_points(mesh.vertices, transform).astype(np.float32)
+    uvs = np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]).astype(np.float32)  # trimesh counts from the bottom
+    return vertices, np.asarray(mesh.faces, dtype=np.int64), uvs, image
+
+
+def replace_base_color(data: bytes, image: Image.Image) -> bytes:
+    """The same GLB with another picture as its base colour; everything else is kept."""
+    header_length = struct.unpack("<I", data[12:16])[0]
+    document = json.loads(data[20 : 20 + header_length])
+    body = data[28 + header_length :]
+    material = document["materials"][document["meshes"][0]["primitives"][0]["material"]]
+    texture = document["textures"][material["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+    picture = document["images"][texture["source"]]
+    encoded = BytesIO()
+    if picture["mimeType"] == "image/jpeg":
+        image.convert("RGB").save(encoded, "JPEG", quality=92, subsampling=0)
+    else:
+        picture["mimeType"] = "image/png"
+        image.save(encoded, "PNG", compress_level=6)
+
+    chunks, offset = [], 0
+    order = sorted(range(len(document["bufferViews"])), key=lambda i: document["bufferViews"][i].get("byteOffset", 0))
+    end = 0
+    for index in order:
+        view = document["bufferViews"][index]
+        start = view.get("byteOffset", 0)
+        if view.get("buffer", 0) != 0 or start < end:
+            raise ValueError("This GLB's layout cannot be edited.")
+        end = start + view["byteLength"]
+        chunk = encoded.getvalue() if index == picture["bufferView"] else body[start:end]
+        view["byteOffset"], view["byteLength"] = offset, len(chunk)
+        chunk += b"\x00" * (-len(chunk) % 4)
+        chunks.append(chunk)
+        offset += len(chunk)
+    document["buffers"][0]["byteLength"] = offset
+    header = json.dumps(document, separators=(",", ":")).encode()
+    header += b" " * (-len(header) % 4)
+    binary = b"".join(chunks)
+    total = 12 + 8 + len(header) + 8 + len(binary)
+    return b"".join(
+        [
+            struct.pack("<4sII", b"glTF", 2, total),
+            struct.pack("<I4s", len(header), b"JSON"),
+            header,
+            struct.pack("<I4s", len(binary), b"BIN\x00"),
+            binary,
+        ]
+    )
+
+
 def thumbnail(vertices: np.ndarray, faces: np.ndarray, colors_srgb: np.ndarray, size: int = 256) -> bytes:
     """A small three-quarter view drawn on the CPU by splatting vertices (no OpenGL needed)."""
     canvas = size * 2
@@ -150,6 +215,8 @@ def thumbnail(vertices: np.ndarray, faces: np.ndarray, colors_srgb: np.ndarray, 
     points = np.concatenate([vertices, centres]) @ rotation.T
     colors = np.concatenate([colors_srgb[:, :3], np.asarray(colors_srgb)[faces][..., :3].mean(axis=1)])
     normals = np.concatenate([normals, normals[faces].mean(axis=1)])
+    every = max(1, len(points) // 400_000)  # a dense mesh needs far fewer points than it has
+    points, colors, normals = points[::every], colors[::every], normals[::every]
 
     low, high = points.min(axis=0), points.max(axis=0)
     scale = canvas * 0.86 / max((high - low)[:2].max(), 1e-6)

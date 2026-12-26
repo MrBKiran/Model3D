@@ -43,7 +43,13 @@ async function inspect(file: File): Promise<Item> {
 
 type Cutout = { state: 'idle' } | { state: 'working' } | { state: 'ready'; blob: Blob; url: string } | { state: 'failed'; message: string }
 
-export default function CreatePanel({ backend, onCreated }: { backend: Backend; onCreated: (id: string) => void }) {
+interface Props {
+  backend: Backend
+  fullAvailable?: boolean
+  onCreated: (id: string) => void
+}
+
+export default function CreatePanel({ backend, fullAvailable, onCreated }: Props) {
   const [mode, setMode] = useState<'single' | 'batch'>('single')
   const [items, setItems] = useState<Item[]>([])
   const [cutout, setCutout] = useState<Cutout>({ state: 'idle' })
@@ -296,7 +302,7 @@ export default function CreatePanel({ backend, onCreated }: { backend: Backend; 
         )}
 
         <RadioList label="Quality" value={preset} onChange={(value: string) => setPreset(value as PresetId)}>
-          {backend.presets.map((option) => (
+          {backend.presets.filter((option) => option.id !== 'full' || fullAvailable).map((option) => (
             <RadioListItem key={option.id} value={option.id} label={option.label} description={option.hint} />
           ))}
         </RadioList>

@@ -12,13 +12,18 @@ from typing import Any, Callable
 from PIL import Image
 
 from . import meshio, texture
-from .config import PRESETS, Settings, apply_cache_env
+from .config import FULL_3D, PRESETS, Settings, apply_cache_env
 from .db import Store
 from .engine import EngineUnavailable, OutOfMemory, TripoSREngine
 from .images import frame_on_grey, has_transparency
+from .trellis import Trellis
 
 log = logging.getLogger("model3d.worker")
 
+FULL_OOM_MESSAGE = (
+    "The GPU ran out of memory in Full 3D. Close other GPU apps and try again, or use Standard. "
+    "Your photo was kept."
+)
 OOM_MESSAGE = (
     "The GPU ran out of memory, even with the Draft preset. Close other GPU apps and try again. "
     "Your photo was kept."
@@ -60,7 +65,43 @@ class Status:
             self._publish()
 
 
-def process_job(store: Store, engine, job: dict[str, Any], remove_background: Callable | None = None) -> None:
+def build_full_3d(full: Trellis, image: Image.Image, directory, timed) -> tuple[bytes, tuple, float | None]:
+    """Every side of the object from TRELLIS.2, then the photo itself on the side it shows.
+
+    Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match).
+    """
+    subject, raw = directory / "full_input.png", directory / "full.glb"
+    image.save(subject)
+    timed("generating_all_sides", lambda: full.generate(subject, raw, directory / "trellis.log"))
+    data = raw.read_bytes()
+
+    def add_photo_detail():
+        try:
+            model = meshio.read_textured_glb(data)
+            if model is None:
+                return data, None
+            vertices, faces, uvs, base = model
+            normals = meshio.vertex_normals(vertices, faces)
+            blended = texture.blend_photo(vertices, faces, uvs, base, image, normals)
+            if blended is None:
+                return data, None
+            return meshio.replace_base_color(data, blended.image), blended.outline_match
+        except Exception:  # an extra: without it the model keeps the generated texture
+            log.warning("The full 3D model keeps its own texture\n%s", traceback.format_exc())
+            return data, None
+
+    data, match = timed("adding_photo_detail", add_photo_detail)
+    model = meshio.read_textured_glb(data)
+    if model is None:
+        raise ValueError("Full 3D produced a model without a texture. Its log is in the job's folder.")
+    vertices, faces, uvs, base = model
+    raw.unlink()
+    return data, (vertices, faces, texture.sample_texture(base, uvs)), match
+
+
+def process_job(
+    store: Store, engine, job: dict[str, Any], remove_background: Callable | None = None, full: Trellis | None = None
+) -> None:
     """Turn one claimed job into model.glb, or mark it failed. Never raises."""
     if remove_background is None:
         from .cutout import remove_background
@@ -81,10 +122,36 @@ def process_job(store: Store, engine, job: dict[str, Any], remove_background: Ca
     try:
         with Image.open(directory / "input.png") as source:
             image = source.copy()
+        whole = job["preset"] == FULL_3D
         # Background removal happens at most once: never on an already isolated image.
-        if job["remove_background"] and not has_transparency(image):
+        # Full 3D cannot work with a background: it would model the whole rectangle.
+        if (job["remove_background"] or whole) and not has_transparency(image):
             image = timed("removing_background", lambda: remove_background(image))
             image.save(directory / "cutout.png")
+
+        def save(data: bytes, drawn: tuple):
+            counts = meshio.validate_glb(data)
+            partial = directory / "model.glb.part"
+            partial.write_bytes(data)
+            partial.replace(directory / "model.glb")
+            (directory / "thumb.png").write_bytes(meshio.thumbnail(*drawn))
+            return counts, len(data)
+
+        def finish(saved, preset_used: str, peak_vram_mb: int | None, outline_match: float | None):
+            (vertex_count, triangle_count), size = saved
+            stats = {"seconds": timings, "glb_bytes": size, "peak_vram_mb": peak_vram_mb}
+            stats["photo_outline_match"] = None if outline_match is None else round(outline_match, 3)
+            store.update(
+                job_id, state="ready", stage="ready", preset_used=preset_used, finished_at=time.time(),
+                vertices=vertex_count, triangles=triangle_count, stats=stats, error=None,
+            )
+
+        if whole:
+            engine.release()  # the other program needs the GPU memory
+            data, drawn, match = build_full_3d(full or Trellis(store.settings), image, directory, timed)
+            finish(timed("exporting", lambda: save(data, drawn)), FULL_3D, None, match)
+            return
+
         framed = frame_on_grey(image)
 
         engine.reset_peak_memory()
@@ -124,22 +191,12 @@ def process_job(store: Store, engine, job: dict[str, Any], remove_background: Ca
             else:
                 data = meshio.write_glb(vertices, faces, colors)
                 drawn = (vertices, faces, colors)
-            counts = meshio.validate_glb(data)
-            partial = directory / "model.glb.part"
-            partial.write_bytes(data)
-            partial.replace(directory / "model.glb")
-            (directory / "thumb.png").write_bytes(meshio.thumbnail(*drawn))
-            return counts, len(data)
+            return save(data, drawn)
 
-        (vertex_count, triangle_count), size = timed("exporting", export)
-        stats = {"seconds": timings, "glb_bytes": size, "peak_vram_mb": engine.peak_memory_mb()}
-        stats["photo_outline_match"] = round(textured.outline_match, 3) if textured else None
-        store.update(
-            job_id, state="ready", stage="ready", preset_used=preset.name, finished_at=time.time(),
-            vertices=vertex_count, triangles=triangle_count, stats=stats, error=None,
-        )
+        saved = timed("exporting", export)
+        finish(saved, preset.name, engine.peak_memory_mb(), textured.outline_match if textured else None)
     except OutOfMemory:
-        _fail(store, job_id, OOM_MESSAGE)
+        _fail(store, job_id, FULL_OOM_MESSAGE if job["preset"] == FULL_3D else OOM_MESSAGE)
     except ValueError as error:  # messages raised for the user, such as "no subject found"
         log.warning("Job %s failed: %s", job_id, error)
         _fail(store, job_id, str(error))

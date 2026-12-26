@@ -1,4 +1,4 @@
-export type PresetId = 'draft' | 'standard'
+export type PresetId = 'draft' | 'standard' | 'full'
 export type JobState = 'queued' | 'running' | 'ready' | 'failed'
 
 export interface Job {
@@ -23,6 +23,8 @@ export interface Status {
   label: string
   tone: 'ok' | 'busy' | 'warn'
   detail: string
+  /** The optional Full 3D program is installed. */
+  fullAvailable?: boolean
 }
 
 export interface NewJob {
@@ -54,6 +56,7 @@ export const STAGE_LABELS: Record<string, string> = {
   removing_background: 'Removing background',
   reconstructing: 'Reconstructing',
   extracting_mesh: 'Extracting mesh',
+  generating_all_sides: 'Building every side (takes a few minutes)',
   adding_photo_detail: 'Adding photo detail',
   exporting: 'Exporting',
   ready: 'Ready',
