@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import threading
 import time
 import traceback
@@ -65,14 +66,14 @@ class Status:
             self._publish()
 
 
-def build_full_3d(full: Trellis, image: Image.Image, directory, timed) -> tuple[bytes, tuple, float | None]:
+def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int) -> tuple[bytes, tuple, float | None]:
     """Every side of the object from TRELLIS.2, then the photo itself on the side it shows.
 
     Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match).
     """
     subject, raw = directory / "full_input.png", directory / "full.glb"
     image.save(subject)
-    timed("generating_all_sides", lambda: full.generate(subject, raw, directory / "trellis.log"))
+    timed("generating_all_sides", lambda: full.generate(subject, raw, directory / "trellis.log", seed))
     data = raw.read_bytes()
 
     def add_photo_detail():
@@ -137,9 +138,9 @@ def process_job(
             (directory / "thumb.png").write_bytes(meshio.thumbnail(*drawn))
             return counts, len(data)
 
-        def finish(saved, preset_used: str, peak_vram_mb: int | None, outline_match: float | None):
+        def finish(saved, preset_used: str, peak_vram_mb: int | None, outline_match: float | None, **extra):
             (vertex_count, triangle_count), size = saved
-            stats = {"seconds": timings, "glb_bytes": size, "peak_vram_mb": peak_vram_mb}
+            stats = {"seconds": timings, "glb_bytes": size, "peak_vram_mb": peak_vram_mb, **extra}
             stats["photo_outline_match"] = None if outline_match is None else round(outline_match, 3)
             store.update(
                 job_id, state="ready", stage="ready", preset_used=preset_used, finished_at=time.time(),
@@ -148,8 +149,9 @@ def process_job(
 
         if whole:
             engine.release()  # the other program needs the GPU memory
-            data, drawn, match = build_full_3d(full or Trellis(store.settings), image, directory, timed)
-            finish(timed("exporting", lambda: save(data, drawn)), FULL_3D, None, match)
+            seed = secrets.randbelow(2**31)  # a new one each time, so trying again differs
+            data, drawn, match = build_full_3d(full or Trellis(store.settings), image, directory, timed, seed)
+            finish(timed("exporting", lambda: save(data, drawn)), FULL_3D, None, match, seed=seed)
             return
 
         framed = frame_on_grey(image)

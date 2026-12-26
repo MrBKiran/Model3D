@@ -2,6 +2,7 @@
 
     python scripts/install.py          (NVIDIA GPU)
     python scripts/install.py --cpu    (no GPU: works, but very slowly)
+    python scripts/install.py --full-3d  (adds Full 3D: Windows, NVIDIA, 7 GB more)
 
 This is the only step that needs the internet. It downloads several GB.
 """
@@ -9,10 +10,15 @@ This is the only step that needs the internet. It downloads several GB.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 import venv
+import zipfile
+from pathlib import Path
 
 from common import ROOT, VENV, VENV_PYTHON
 
@@ -27,16 +33,96 @@ TRIPOSR_MODEL = ("stabilityai/TripoSR", "5b521936b01fbe1890f6f9baed0254ab6351c04
 TRIPOSR_SHA256 = "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"
 DINO_CONFIG = "facebook/dino-vitb16"  # only its small config.json is used
 
+# Full 3D: trellis.cpp v0.8.1 (MIT) as published by its author, and TRELLIS.2 (MIT) in q8.
+# The image encoder in the model set, DINOv3, has Meta's own licence:
+# https://ai.meta.com/resources/models-and-libraries/dinov3-license/
+TRELLIS_PROGRAM = "https://github.com/pwilkin/trellis.cpp/releases/download/v0.8.1/trellis-cuda-windows-x64.zip"
+TRELLIS_PROGRAM_SHA256 = "d2ea7b57174d3bff438064faf0b5fbcc55c29c31e6bba5f41030936fa366ed48"
+TRELLIS_MODEL = ("ilintar/trellis2-gguf", "b351a711f70feb136c98297c501a69b28586e594")
+TRELLIS_SHA256 = {
+    "dinov3.gguf": "0dd4ffd4b46a248f5b7d49c35275d68461fbf73f57ddb4c1fa8afb4f7bb45a0d",
+    "ss_flow.gguf": "ea6d8a42b20661a5c6a52e5ffbdc1df7aca9b212792193873b418c69f871422c",
+    "ss_dec.gguf": "2790b5eecb261cc877d9bf175ce2bd6dd48cd65be8c042c5f5bc023dfca01cf7",
+    "shape_flow_512.gguf": "29b639f4ff22ded8f91b619376a835f64b9874b0ebcadb9ac6c305195bf5d1f9",
+    "shape_dec.gguf": "0de7c7a675022dd8696d526a9279e5a50b2a35c8a79452f434a72dc53d40f169",
+    "tex_flow_512.gguf": "389a2cbdda59d53b21e5989650d9d36b7ac603266eaef06712cd07a9fc377210",
+    "tex_dec.gguf": "88b4fced46455e02f316664d5c43584a311921dd9a1cdc1b7b7d981cca9214d4",
+}
+
 
 def run(*command, **kwargs) -> None:
     print("›", " ".join(str(c) for c in command))
     subprocess.check_call([str(c) for c in command], **kwargs)
 
 
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fetch(url: str, target: Path) -> None:
+    """Download `url`, carrying on from a partial file left by an interrupted run."""
+    partial = target.with_suffix(target.suffix + ".part")
+    have = partial.stat().st_size if partial.exists() else 0
+    request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        resumed = response.status == 206
+        total = int(response.headers.get("Content-Length", 0)) + (have if resumed else 0)
+        done, shown = have if resumed else 0, -1
+        with open(partial, "ab" if resumed else "wb") as file:
+            while block := response.read(1 << 20):
+                file.write(block)
+                done += len(block)
+                if total and done * 10 // total > shown:
+                    shown = done * 10 // total
+                    print(f"  {done >> 20} of {total >> 20} MB")
+    partial.replace(target)
+
+
+def download_full_3d() -> None:
+    """Runs inside the virtual environment."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from model3d.config import Settings
+    from model3d.trellis import MODEL_FILES, Trellis
+
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")  # large files on slow links
+    from huggingface_hub import hf_hub_download
+
+    settings = Settings()
+    full = Trellis(settings)
+    if not full.program.is_file():
+        print("Downloading the Full 3D program (0.7 GB)…")
+        full.program.parent.mkdir(parents=True, exist_ok=True)
+        archive = settings.trellis_dir / "program.zip"
+        if not archive.is_file():
+            fetch(TRELLIS_PROGRAM, archive)
+        if sha256(archive) != TRELLIS_PROGRAM_SHA256:
+            archive.unlink()
+            sys.exit("The downloaded program does not match the expected checksum. Run setup again.")
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.infolist():
+                if member.is_dir() or Path(member.filename).name != member.filename or "\\" in member.filename:
+                    continue  # the release is a flat folder; never write anywhere else
+                with bundle.open(member) as source, open(full.program.parent / member.filename, "wb") as target:
+                    shutil.copyfileobj(source, target)
+        archive.unlink()
+
+    print("Downloading the TRELLIS.2 models (6.4 GB)…")
+    for name in MODEL_FILES:
+        path = full.models / name
+        if path.is_file() and sha256(path) == TRELLIS_SHA256[name]:
+            continue
+        hf_hub_download(TRELLIS_MODEL[0], f"q8/{name}", revision=TRELLIS_MODEL[1], local_dir=full.models.parent)
+        if sha256(path) != TRELLIS_SHA256[name]:
+            path.unlink()
+            sys.exit(f"{name} does not match the expected checksum. Run setup again.")
+
+
 def download_models() -> None:
     """Runs inside the virtual environment."""
-    import hashlib
-
     sys.path.insert(0, str(ROOT / "backend"))
     from model3d.config import Settings, apply_cache_env
 
@@ -53,11 +139,7 @@ def download_models() -> None:
     target = settings.weights_dir / "triposr"
     for name in ("config.yaml", "model.ckpt"):
         hf_hub_download(TRIPOSR_MODEL[0], name, revision=TRIPOSR_MODEL[1], local_dir=target)
-    digest = hashlib.sha256()
-    with open(target / "model.ckpt", "rb") as file:
-        for block in iter(lambda: file.read(1 << 20), b""):
-            digest.update(block)
-    if digest.hexdigest() != TRIPOSR_SHA256:
+    if sha256(target / "model.ckpt") != TRIPOSR_SHA256:
         (target / "model.ckpt").unlink()
         sys.exit("The downloaded weights do not match the expected checksum. Run setup again.")
     hf_hub_download(DINO_CONFIG, "config.json")
@@ -73,10 +155,16 @@ def main() -> None:
     parser.add_argument("--cpu", action="store_true", help="install the CPU build of PyTorch")
     parser.add_argument("--torch-index", help="install PyTorch from another package index, such as a mirror")
     parser.add_argument("--skip-frontend", action="store_true")
+    parser.add_argument("--full-3d", action="store_true", help="also install Full 3D (Windows with an NVIDIA GPU)")
     parser.add_argument("--models-only", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--full-3d-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.models_only:
         return download_models()
+    if args.full_3d_only:
+        return download_full_3d()
+    if args.full_3d and (os.name != "nt" or args.cpu):
+        sys.exit("Full 3D is set up only for Windows with an NVIDIA GPU.")
 
     if not (3, 12) <= sys.version_info[:2] <= (3, 13):
         sys.exit("Use Python 3.12 or 3.13 (on Windows: `py -3.12 scripts/install.py`).")
@@ -88,6 +176,8 @@ def main() -> None:
     run(*pip, f"torch=={TORCH_VERSION}", "--index-url", index)
     run(*pip, "-r", ROOT / "backend" / "requirements.txt")
     run(VENV_PYTHON, __file__, "--models-only")
+    if args.full_3d:
+        run(VENV_PYTHON, __file__, "--full-3d-only")
 
     if not args.skip_frontend:
         npm = shutil.which("npm")

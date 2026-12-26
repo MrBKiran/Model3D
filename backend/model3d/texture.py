@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 MAX_TEXTURE = 2048
 WHITE_ROWS = 64  # a blank strip below the photo, for surfaces the camera never saw
 MIN_OUTLINE_MATCH = 0.72  # below this the camera estimate is not trusted
+MIN_BLEND_MATCH = 0.85
 
 
 @dataclass
@@ -417,7 +418,8 @@ def blend_photo(
         return None
     points = normalise(np.asarray(vertices, dtype=np.float64))
     camera, overlap = fit_camera(*surface_samples(points, faces, sample_texture(base, uvs)), rgba)
-    if overlap < MIN_OUTLINE_MATCH:
+    # Stricter than for TripoSR: this texture is already sharp, and a poor fit would ghost it.
+    if overlap < MIN_BLEND_MATCH:
         return None
 
     width, height = rgba.size

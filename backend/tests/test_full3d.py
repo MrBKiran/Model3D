@@ -101,7 +101,7 @@ def test_full_3d_job(client, settings, store, tmp_path):
 
     job = client.get(f"/api/jobs/{job_id}").json()
     assert (job["state"], job["preset_used"]) == ("ready", "full"), job["error"]
-    assert "generating_all_sides" in job["stats"]["seconds"]
+    assert "generating_all_sides" in job["stats"]["seconds"] and job["stats"]["seed"] >= 0
     served = client.get(f"/api/jobs/{job_id}/model").content
     assert meshio.validate_glb(served)[1] == job["triangles"]
     assert next(iter(trimesh.load(BytesIO(served), file_type="glb").geometry.values())).visual.uv is not None

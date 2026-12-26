@@ -94,6 +94,29 @@ The thumbnails looked like the chair and the teapot. The teapot, a glossy source
 photo, has some grey patches. The app then started, and `/api/health` reported the
 worker ready on the RTX 5050.
 
+## 5. Full 3D (TRELLIS.2) on the RTX 5050, 2026-12-26
+
+`trellis-cli.exe` from trellis.cpp v0.8.1 (CUDA 13.1), q8 models at resolution 512, run
+by hand before it was part of the app. Seeds were random and differed between runs.
+
+| Picture | Fast attention | Time | Model depth (longest side = 1) | Result |
+| --- | --- | ---: | ---: | --- |
+| Anime character drawing | on | 171.5 s | 0.064 | Flat slab. Unusable. |
+| Anime character drawing | off | 130.9 s | 0.037 | Flat card with a smeared painting. Unusable. |
+| Keyboard photo | off | 105.4 s | 0.107 | A full object, 100,557 vertices, 144,750 triangles, 7.6 MB. |
+
+Peak GPU memory was 1968 MB (measured on the first run only). The keyboard had separate
+keys and a plausible case, but unreadable letters, a few missing or merged keys, one key
+in the wrong colour and a guessed underside.
+
+For the flat character: all seven model files match their published checksums, no log
+shows an error or a non-number, and the picture the model was given was clean. It is
+already flat after the first shape stage. The cause is not known. Because the seeds
+differed, the two character runs do not show what fast attention changes.
+
+Only the automated tests, with a stand-in program, cover Full 3D inside the app. Laying
+the photo over a TRELLIS.2 texture has not been tried on a real TRELLIS.2 model.
+
 ## Not tested
 
 - A generation through the web page on the RTX 5050, and a real photo of the owner's.

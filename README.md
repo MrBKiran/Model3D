@@ -40,6 +40,29 @@ measurement on your hardware.
 If generation runs out of GPU memory with Standard, it retries once with Draft and
 says so on the model. Closing other GPU apps frees memory.
 
+## Full 3D: every side (optional)
+
+Draft and Standard colour what the photo shows and only estimate the rest. **Full 3D**
+uses [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) through
+[trellis.cpp](https://github.com/pwilkin/trellis.cpp) to build the whole object with
+textures, then lays your photo's own detail over the side it shows.
+
+```bash
+py -3.12 scripts/install.py --full-3d   # Windows with an NVIDIA GPU, about 7 GB more
+```
+
+Restart the app, choose **Full 3D** and press Generate. Allow a few minutes per picture.
+
+What to expect:
+
+- It works from one picture, so the hidden sides are invented. They are plausible, not exact.
+- Small text usually blurs on the invented sides.
+- Some pictures can come out nearly flat. In early tests an anime drawing did, and the
+  cause is not known yet. Pressing Generate again uses a new random seed.
+- It runs a ready-made program published by the trellis.cpp author. Setup checks it against
+  a pinned checksum; its contents have not been audited here.
+- It runs on your computer only. The free hosted page does not offer it.
+
 ## Host it for free
 
 The in-browser mode is a static site, so there is no server to pay for.
@@ -94,6 +117,7 @@ for what has been run for real and what has not.
 - `backend/model3d/cutout.py`: background removal (U^2-Net) on the CPU.
 - `backend/model3d/texture.py`: finds where the camera stood and puts the photo's own
   pixels on the side it shows. Hidden sides keep the network's colours. Local app only.
+- `backend/model3d/trellis.py`: runs the optional Full 3D program.
 - `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
 - `frontend/src/theme/`: the Astryx theme. See [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -108,6 +132,8 @@ for what has been run for real and what has not.
 | [Astryx](https://github.com/meta/astryx) | Design system | MIT |
 | Figtree font (ships with Astryx's theme) | Interface text | SIL OFL 1.1 |
 | FastAPI, PyTorch, trimesh, scikit-image | Server and worker | MIT or BSD |
+| [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B), [trellis.cpp](https://github.com/pwilkin/trellis.cpp) | Full 3D (optional) | MIT |
+| DINOv3, inside the [Full 3D model set](https://huggingface.co/ilintar/trellis2-gguf) | Full 3D's image reader | [DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) (free to use, not open source) |
 
 Stable Fast 3D (textured output) is left out: its weights are gated and its licence
 is not an open-source one.

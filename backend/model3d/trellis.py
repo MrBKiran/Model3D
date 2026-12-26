@@ -36,19 +36,19 @@ class Trellis:
     def available(self) -> bool:
         return self.program.is_file() and all((self.models / f).is_file() for f in MODEL_FILES)
 
-    def command(self, image: Path, output: Path) -> list[str]:
+    def command(self, image: Path, output: Path, seed: int) -> list[str]:
         return [
             str(self.program), str(image), str(output),
             "--models", str(self.models),
             "--res", "512",
-            # Fast attention gave washed-out colours on an RTX 5050.
-            "--no-fa",
+            "--seed", str(seed),  # recorded with the job, so a result can be repeated
+            "--no-fa",  # the setting the results checked so far on an RTX 5050 were made with
             "--webp", "off",  # plain PNG textures, readable everywhere
             "--require-gpu",  # fail rather than fall back to hours on the CPU
             "--verbose",
         ]
 
-    def generate(self, image: Path, output: Path, log: Path) -> None:
+    def generate(self, image: Path, output: Path, log: Path, seed: int) -> None:
         """A cut-out PNG in, a textured GLB out. The program's messages go to `log`."""
         if not self.available():
             raise ValueError(SETUP_HINT)
@@ -56,7 +56,7 @@ class Trellis:
         with open(log, "wb") as messages:
             try:
                 code = subprocess.run(
-                    self.command(image, output), stdout=messages, stderr=subprocess.STDOUT,
+                    self.command(image, output, seed), stdout=messages, stderr=subprocess.STDOUT,
                     timeout=TIMEOUT_SECONDS, check=False,
                 ).returncode
             except subprocess.TimeoutExpired:
