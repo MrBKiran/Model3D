@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 
@@ -27,6 +28,9 @@ def main() -> None:
 
     from model3d.api import create_app
 
+    # uvicorn hands a stop signal back after shutting down; turn it into a normal exit
+    # so the worker below is always stopped too.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "backend")}
     worker = None if args.no_worker else subprocess.Popen([sys.executable, "-m", "model3d.worker"], env=env)
     try:

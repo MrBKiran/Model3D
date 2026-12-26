@@ -224,7 +224,7 @@ async function generate(id: string, image: Blob, preset: PresetId, removeBackgro
 // One message at a time, so a cutout preview never competes with a generation for memory.
 let chain = Promise.resolve()
 
-self.onmessage = (event: MessageEvent<ToWorker>) => {
+function receive(event: MessageEvent<ToWorker>) {
   const message = event.data
   if (message.type === 'init') {
     pageBase = message.base
@@ -249,3 +249,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     }
   })
 }
+
+// ONNX Runtime starts its helper threads from this same file. Those must keep the
+// runtime's own message handler.
+if (!self.name.startsWith('em-pthread')) self.onmessage = receive

@@ -98,10 +98,11 @@ def process_job(store: Store, engine, job: dict[str, Any], remove_background: Ca
                 break
             except OutOfMemory:
                 log.warning("Out of GPU memory with the %s preset", preset.name)
-                codes = None
-                engine.release()
                 if attempt == len(presets) - 1:
                     raise
+            # Outside the except block: its traceback no longer keeps the failed tensors alive.
+            codes = None
+            engine.release()
 
         def export():
             data = meshio.write_glb(vertices, faces, colors)

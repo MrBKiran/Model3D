@@ -16,15 +16,15 @@ import venv
 
 from common import ROOT, VENV, VENV_PYTHON
 
-# Set after checking what the PyTorch index offers. cu128 is the first family of builds
-# that supports Blackwell GPUs such as the RTX 50 series.
-TORCH_VERSION = "PENDING"
+# cu128 builds support Blackwell GPUs (RTX 50 series) and need NVIDIA driver 570 or newer.
+# Newer CUDA builds exist, but they ask for newer drivers. 2.11.0 is the latest cu128 build.
+TORCH_VERSION = "2.11.0"
 TORCH_INDEX = {"gpu": "https://download.pytorch.org/whl/cu128", "cpu": "https://download.pytorch.org/whl/cpu"}
 
 # Pinned revisions, so a later upload cannot change what runs on your machine.
-TRIPOSR_CODE = ("stabilityai/TripoSR", "PENDING")  # Hugging Face Space holding the `tsr` package (MIT)
-TRIPOSR_MODEL = ("stabilityai/TripoSR", "PENDING")  # weights (MIT)
-TRIPOSR_SHA256 = "PENDING"
+TRIPOSR_CODE = ("stabilityai/TripoSR", "f84354eb350eb07a108faf33a6bc564d455f9764")  # Hugging Face Space holding the `tsr` package (MIT)
+TRIPOSR_MODEL = ("stabilityai/TripoSR", "5b521936b01fbe1890f6f9baed0254ab6351c04a")  # weights (MIT)
+TRIPOSR_SHA256 = "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"
 DINO_CONFIG = "facebook/dino-vitb16"  # only its small config.json is used
 
 
@@ -47,7 +47,7 @@ def download_models() -> None:
     print("Downloading the TripoSR code and sample images…")
     snapshot_download(
         TRIPOSR_CODE[0], repo_type="space", revision=TRIPOSR_CODE[1], local_dir=settings.vendor_dir,
-        allow_patterns=["tsr/**/*.py", "examples/chair_p.webp", "examples/teapot.webp"],
+        allow_patterns=["tsr/*.py", "examples/chair_p.webp", "examples/teapot.webp"],  # "*" spans folders
     )
     print("Downloading the TripoSR weights (1.7 GB)…")
     target = settings.weights_dir / "triposr"
@@ -71,6 +71,7 @@ def download_models() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cpu", action="store_true", help="install the CPU build of PyTorch")
+    parser.add_argument("--torch-index", help="install PyTorch from another package index, such as a mirror")
     parser.add_argument("--skip-frontend", action="store_true")
     parser.add_argument("--models-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -83,7 +84,8 @@ def main() -> None:
         venv.create(VENV, with_pip=True)
     pip = [VENV_PYTHON, "-m", "pip", "install"]
     run(*pip, "--upgrade", "pip")
-    run(*pip, f"torch=={TORCH_VERSION}", "--index-url", TORCH_INDEX["cpu" if args.cpu else "gpu"])
+    index = args.torch_index or TORCH_INDEX["cpu" if args.cpu else "gpu"]
+    run(*pip, f"torch=={TORCH_VERSION}", "--index-url", index)
     run(*pip, "-r", ROOT / "backend" / "requirements.txt")
     run(VENV_PYTHON, __file__, "--models-only")
 

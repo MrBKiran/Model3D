@@ -10,7 +10,7 @@ It runs two ways from the same interface:
 | Where the model runs | Your NVIDIA GPU (Python worker) | The visitor's GPU, through WebGPU |
 | Hosting | Your computer only (`127.0.0.1`) | Any static host, for free |
 | Photos | Stay on your computer | Stay in the browser; nothing is uploaded |
-| First download | About 2 GB at setup | About 485 MB on first use |
+| First download | About 5 GB at setup | About 485 MB on first use |
 | Library | SQLite and files in `data/` | IndexedDB in that browser |
 | Quality presets (mesh grid) | Draft 192, Standard 256 | Draft 128, Standard 192 |
 

@@ -16,15 +16,16 @@ class CutoutUnavailable(Exception):
     pass
 
 
-def model_path(settings: Settings):
-    return settings.weights_dir / "rembg" / f"{MODEL_NAME}.onnx"
+def model_downloaded(settings: Settings) -> bool:
+    """rembg chooses the sub-folder, so look anywhere under its home."""
+    return next((settings.weights_dir / "rembg").rglob(f"{MODEL_NAME}.onnx"), None) is not None
 
 
 @lru_cache(maxsize=1)
 def _session():
     settings = Settings()
     apply_cache_env(settings)
-    if not model_path(settings).is_file():
+    if not model_downloaded(settings):
         raise CutoutUnavailable("The background-removal model is missing. Run `python scripts/install.py`.")
     from rembg import new_session
 

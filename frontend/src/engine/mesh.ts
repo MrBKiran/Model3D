@@ -132,7 +132,10 @@ export interface Mesh {
 
 export async function extractMesh(query: Query, n: number, onProgress?: (done: number) => void): Promise<Mesh> {
   const { volume } = await densityGrid(query, n, onProgress)
-  for (let i = 0; i < volume.length; i++) volume[i] -= DENSITY_THRESHOLD
+  // The network's density is an exponential, so interpolate its logarithm: vertices land
+  // closer to the true surface and coarse grids show far less stair-stepping.
+  const level = Math.log(DENSITY_THRESHOLD)
+  for (let i = 0; i < volume.length; i++) volume[i] = Math.log(Math.max(volume[i], 1e-6)) - level
   const surface: Surface = marchingCubes(volume, n)
   if (!surface.indices.length) throw new Error('The model produced no surface for this image.')
   const count = surface.positions.length / 3

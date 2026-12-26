@@ -19,4 +19,7 @@ def reenter_venv(script: str) -> None:
         return
     if not VENV_PYTHON.exists():
         sys.exit("No .venv yet. Run `python scripts/install.py` first.")
-    sys.exit(subprocess.call([str(VENV_PYTHON), script, *sys.argv[1:]]))
+    command = [str(VENV_PYTHON), script, *sys.argv[1:]]
+    if os.name != "nt":
+        os.execv(command[0], command)  # one process, so stopping it stops everything
+    sys.exit(subprocess.call(command))
