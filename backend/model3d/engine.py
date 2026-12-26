@@ -34,10 +34,11 @@ def install_marching_cubes_shim() -> None:
 
     def marching_cubes(volume, isovalue):
         verts, faces, _, _ = measure.marching_cubes(volume.detach().cpu().numpy(), float(isovalue))
-        # torchmcubes returns vertices in (z, y, x) order; TripoSR flips them back.
+        # Like torchmcubes, return (z, y, x) vertices on the volume's own device: TripoSR
+        # flips them back and then samples colours at them on the GPU.
         return (
-            torch.from_numpy(verts[:, ::-1].copy()).float(),
-            torch.from_numpy(faces.astype(np.int64)),
+            torch.from_numpy(verts[:, ::-1].copy()).float().to(volume.device),
+            torch.from_numpy(faces.astype(np.int64)).to(volume.device),
         )
 
     module = types.ModuleType("torchmcubes")

@@ -5,6 +5,7 @@ import trimesh
 from PIL import Image
 
 from conftest import FakeEngine, photo, submit
+from model3d.engine import install_marching_cubes_shim
 from model3d.worker import process_job
 
 
@@ -169,3 +170,27 @@ def test_ids_cannot_reach_other_files(client):
 def test_health_reports_an_absent_worker(client):
     body = client.get("/api/health").json()
     assert body["worker"]["state"] == "offline" and body["engines"] == []
+
+
+def test_marching_cubes_returns_on_the_volume_device():
+    """On a GPU the vertices must come back on the GPU; "meta" stands in for it here."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("skimage")
+    install_marching_cubes_shim()
+    from torchmcubes import marching_cubes
+
+    grid = torch.linspace(-1, 1, 8)
+    x, y, z = torch.meshgrid(grid, grid, grid, indexing="ij")
+    sphere = x**2 + y**2 + z**2 - 0.5
+
+    class OnAnotherDevice:
+        device = torch.device("meta")
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return sphere
+
+    vertices, faces = marching_cubes(OnAnotherDevice(), 0.0)
+    assert vertices.device.type == faces.device.type == "meta"
