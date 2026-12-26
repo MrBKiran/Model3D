@@ -298,7 +298,8 @@ class Textured:
 
 
 def project_photo(
-    vertices: np.ndarray, faces: np.ndarray, colors: np.ndarray | None, photo: Image.Image, normals: np.ndarray
+    vertices: np.ndarray, faces: np.ndarray, colors: np.ndarray | None, photo: Image.Image, normals: np.ndarray,
+    min_match: float = MIN_OUTLINE_MATCH,
 ) -> Textured | None:
     """Return the textured mesh, or None if the camera cannot be found reliably."""
     rgba = _subject(photo)
@@ -308,7 +309,7 @@ def project_photo(
 
     points = normalise(np.asarray(vertices, dtype=np.float64))
     camera, overlap = fit_camera(*surface_samples(points, faces, colors), rgba)
-    if overlap < MIN_OUTLINE_MATCH:
+    if overlap < min_match:
         return None
 
     flat, depth = camera.view(points)

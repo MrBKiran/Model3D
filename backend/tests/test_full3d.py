@@ -165,6 +165,30 @@ def test_full_3d_job_uses_the_raw_mesh(client, settings, store, tmp_path):
 
 
 @needs_scripts
+def test_full_3d_job_lays_the_photo_on_the_fine_mesh(client, settings, store, tmp_path):
+    ply, data, _ = raw_and_coarse(tmp_path)
+    (tmp_path / "result.glb").write_bytes(data)
+    install(
+        settings, tmp_path,
+        f"shutil.copy({str(tmp_path / 'result.glb')!r}, sys.argv[2]); "
+        f"shutil.copy({str(ply)!r}, sys.argv[2][:-4] + '.ply')",
+    )
+    # A picture of this very torus, as the app's camera might have taken it.
+    vertices, faces, colors = detail.from_raw(ply, meshio.read_textured_glb(data)[0])
+    picture = BytesIO()
+    render(vertices, faces, colors, texture.Camera(azimuth=30, elevation=40, roll=0, distance=2.5)).save(picture, "PNG")
+    job_id = submit(client, picture.getvalue(), preset="full").json()["id"]
+
+    process_job(store, FakeEngine(), store.claim_next())
+
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["state"] == "ready", job["error"]
+    assert job["stats"]["photo_detail"] is True and job["stats"]["photo_outline_match"] > 0.9
+    served = next(iter(trimesh.load(BytesIO(client.get(f"/api/jobs/{job_id}/model").content), file_type="glb").geometry.values()))
+    assert served.visual.uv is not None
+
+
+@needs_scripts
 @pytest.mark.parametrize(("fits", "used"), [(True, 1024), (False, 512)])
 def test_full_3d_uses_the_finest_size_that_fits(client, settings, store, tmp_path, fits, used):
     result, calls = tmp_path / "result.glb", tmp_path / "calls"

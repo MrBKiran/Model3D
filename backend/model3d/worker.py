@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from PIL import Image
 
-from . import detail, meshio, texture
+from . import meshio, texture
 from .config import FULL_3D, PRESETS, Settings, apply_cache_env
 from .db import Store
 from .engine import EngineUnavailable, OutOfMemory, TripoSREngine
@@ -21,6 +21,7 @@ from .trellis import Trellis
 
 log = logging.getLogger("model3d.worker")
 
+MIN_FINE_MATCH = 0.8  # below this the photo would sit visibly off the Full 3D shape
 FULL_OOM_MESSAGE = (
     "The GPU ran out of memory in Full 3D. Close other GPU apps and try again, or use Standard. "
     "Your photo was kept."
@@ -92,20 +93,38 @@ def build_full_3d(
 
     def keep_detail():
         try:
+            from . import detail  # inside: an install without its package must still run
+
             coarse = meshio.read_textured_glb(data)
-            if coarse is None:
-                return None
-            vertices, faces, colors = detail.from_raw(raw.with_suffix(".ply"), coarse[0])
-            # A few triangles of the raw mesh may still face inwards: draw both sides.
-            return meshio.write_glb(vertices, faces, colors, double_sided=True), (vertices, faces, colors)
+            return None if coarse is None else detail.from_raw(raw.with_suffix(".ply"), coarse[0])
         except Exception:  # without it the program's own smaller model still stands
             log.warning("The full 3D model keeps the program's own mesh\n%s", traceback.format_exc())
             return None
 
-    detailed = timed("keeping_detail", keep_detail) if raw.with_suffix(".ply").is_file() else None
-    if detailed:
+    mesh = timed("keeping_detail", keep_detail) if raw.with_suffix(".ply").is_file() else None
+    if mesh:
+        vertices, faces, colors = mesh
+        normals = meshio.vertex_normals(vertices, faces)
+
+        def add_photo_to_mesh():
+            try:
+                return texture.project_photo(vertices, faces, colors, image, normals, MIN_FINE_MATCH)
+            except Exception:
+                log.warning("The full 3D model keeps its own colours\n%s", traceback.format_exc())
+                return None
+
+        shown = timed("adding_photo_detail", add_photo_to_mesh)
+        # A few triangles of the raw mesh may still face inwards: draw both sides.
+        if shown:
+            glb = meshio.write_glb(
+                shown.vertices, shown.faces, shown.colors, shown.normals, shown.uvs, shown.image, double_sided=True
+            )
+            drawn, match = (shown.vertices, shown.faces, shown.preview), shown.outline_match
+        else:
+            glb = meshio.write_glb(vertices, faces, colors, normals, double_sided=True)
+            drawn, match = (vertices, faces, colors), None
         raw.unlink()
-        return detailed[0], detailed[1], None, False, resolution
+        return glb, drawn, match, bool(shown), resolution
 
     def add_photo_detail():
         try:

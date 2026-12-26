@@ -15,7 +15,6 @@ from pathlib import Path
 import fast_simplification
 import numpy as np
 import trimesh
-from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -24,7 +23,6 @@ from .texture import surface_samples
 
 TARGET_FACES = 1_000_000  # about 30 MB as a GLB, which a laptop's browser still turns smoothly
 FRAGMENT_FACES = 500  # loose pieces smaller than this are noise from the shape decoder
-GRID = 384  # voxels used to tell the outside of the model from its inside
 
 
 def from_raw(path: Path, reference: np.ndarray, target: int = TARGET_FACES):
@@ -82,33 +80,40 @@ def match_axes(vertices: np.ndarray, reference: np.ndarray) -> np.ndarray:
     return ((unit @ turn.T) * goal_size + goal_centre).astype(np.float32)
 
 
-def orient_outwards(vertices: np.ndarray, faces: np.ndarray, grid: int = GRID) -> np.ndarray:
-    """Make each triangle face the open air, so that the model is lit and drawn correctly."""
-    low = vertices.min(axis=0)
-    cell = float((vertices.max(axis=0) - low).max()) / (grid - 16)
+def orient_outwards(vertices: np.ndarray, faces: np.ndarray, size: int = 512) -> np.ndarray:
+    """Make each triangle face whoever can see it, so that the model is lit and drawn correctly.
 
-    def voxel(points):
-        return tuple(np.clip(np.floor((points - low) / cell).astype(np.int64) + 8, 0, grid - 1).T)
-
-    solid = np.zeros((grid,) * 3, dtype=bool)
-    solid[voxel(vertices)] = True
-    solid[voxel(surface_samples(vertices, faces, None, count=2_000_000)[0])] = True
-    solid = ndimage.binary_dilation(solid)  # close pin-holes, so the air does not leak inside
-    air, _ = ndimage.label(~solid)
-    outside = air == air[0, 0, 0]
-
-    corners = vertices[faces]
+    The model is looked at from 26 directions; a triangle that is seen should turn its front
+    to the viewer. Flood-filling the inside does not work here: the raw mesh has holes.
+    """
+    centred = vertices - (vertices.max(axis=0) + vertices.min(axis=0)) / 2
+    centred = centred * (0.49 * size / np.linalg.norm(centred, axis=1).max())
+    corners = centred[faces]
     centres = corners.mean(axis=1)
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-    score = np.zeros(len(faces), dtype=np.int8)
-    for reach in (2.5, 4.0, 8.0, 16.0):
-        score += outside[voxel(centres + normals * reach * cell)]
-        score -= outside[voxel(centres - normals * reach * cell)]
+    # Points all over the surface hide what is behind it, also between the triangle centres.
+    cover = np.concatenate([centres, surface_samples(centred, faces, None, count=1_500_000)[0]])
+
+    score = np.zeros(len(faces), dtype=np.int16)
+    for towards in product((-1, 0, 1), repeat=3):
+        if not any(towards):
+            continue
+        z = np.array(towards, dtype=np.float32) / np.linalg.norm(towards)
+        x = np.cross((1, 0, 0) if abs(z[1]) > 0.9 else (0, 1, 0), z).astype(np.float32)
+        x /= np.linalg.norm(x)
+        y = np.cross(z, x).astype(np.float32)
+
+        def pixel(points):
+            return (points @ y + size / 2).astype(np.int64) * size + (points @ x + size / 2).astype(np.int64)
+
+        nearest = np.full(size * size, -np.inf, dtype=np.float32)
+        np.maximum.at(nearest, pixel(cover), (cover @ z).astype(np.float32))
+        seen = centres @ z >= nearest[pixel(centres)] - 1.5
+        score[seen] += np.sign(normals[seen] @ z).astype(np.int16)
 
     faces = faces.copy()
     faces[score < 0] = faces[score < 0][:, ::-1]
-    # Where both sides look alike (thin parts, deep gaps), agree with the neighbours that do not.
+    # Triangles nobody sees, or seen as often from either side, agree with their neighbours.
     unsure = score == 0
     for _ in range(3):
         if not unsure.any():
