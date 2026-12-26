@@ -164,6 +164,16 @@ def test_loose_piece_outside_the_model_is_dropped(tmp_path, real):
     assert np.allclose(vertices.max(axis=0), reference.max(axis=0), atol=0.01)
 
 
+def test_flat_square_is_not_turned_on_its_side():
+    # A thin square card fits four ways by shape alone; only one of them is upright.
+    square = np.array([[x, y, z] for x in (-1, 1) for y in (-0.01, 0.01) for z in (-1, 1)], np.float32)
+    square[square[:, 2] > 0, 0] *= 0.5  # narrower at the top
+
+    placed, _ = detail.match_axes(square, square @ detail.Z_UP_TO_Y_UP.T, square)
+
+    assert np.allclose(placed, square @ detail.Z_UP_TO_Y_UP.T, atol=1e-5)
+
+
 @needs_scripts
 def test_full_3d_job_uses_the_raw_mesh(client, settings, store, tmp_path):
     ply, data, _ = raw_and_coarse(tmp_path)

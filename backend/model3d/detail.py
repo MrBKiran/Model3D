@@ -9,7 +9,7 @@ triangles facing either way, which are put right here.
 
 from __future__ import annotations
 
-from itertools import permutations, product
+from itertools import product
 from pathlib import Path
 
 import fast_simplification
@@ -24,6 +24,7 @@ from .texture import surface_samples
 TARGET_FACES = 1_000_000  # about 30 MB as a GLB, which a laptop's browser still turns smoothly
 FRAGMENT_FACES = 500  # loose pieces smaller than this are noise from the shape decoder
 SMALL_PIECE = 0.01  # a loose piece with less than this share of the triangles may be debris
+Z_UP_TO_Y_UP = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], np.float32)  # (x, z, -y)
 
 
 def from_raw(path: Path, reference: np.ndarray, target: int = TARGET_FACES):
@@ -80,33 +81,24 @@ def place(vertices, faces, colors, reference):
     return keep_faces(placed, faces, colors, ~(small & sticks_out[piece]))
 
 
-def _turns():
-    """The 24 ways of laying one set of axes on another without mirroring."""
-    for order in permutations(range(3)):
-        for signs in product((1, -1), repeat=3):
-            turn = np.zeros((3, 3), dtype=np.float32)
-            turn[range(3), order] = signs
-            if np.linalg.det(turn) > 0:
-                yield turn
-
-
 def match_axes(vertices: np.ndarray, reference: np.ndarray, outline: np.ndarray) -> tuple[np.ndarray, float]:
     """Turn, scale and move `vertices` onto `reference`, a coarser copy of the same shape.
 
-    `outline` holds the vertices whose box is matched. Also returns how far apart the two are.
+    The turn is fixed: the raw mesh has Z up, glTF has Y up. It is not guessed from the shape,
+    because a flat or boxy model fits several ways. `outline` holds the vertices whose box is
+    matched. Also returns how far apart the two are.
     """
 
     def box(points):
         low, high = points.min(axis=0), points.max(axis=0)
         return (low + high) / 2, max(float((high - low).max()), 1e-9)
 
-    centre, size = box(outline)
+    centre, size = box(outline @ Z_UP_TO_Y_UP.T)
     goal_centre, goal_size = box(reference)
-    unit = (vertices - centre) / size
-    goal = ((reference - goal_centre) / goal_size)[:: max(1, len(reference) // 3000)]
-    tree = cKDTree(unit[:: max(1, len(unit) // 100_000)])
-    gap, turn = min(((float(np.mean(tree.query(goal @ t)[0])), t) for t in _turns()), key=lambda fit: fit[0])
-    return ((unit @ turn.T) * goal_size + goal_centre).astype(np.float32), gap
+    placed = (vertices @ Z_UP_TO_Y_UP.T - centre) / size * goal_size + goal_centre
+    tree = cKDTree(placed[:: max(1, len(placed) // 100_000)])
+    gap = float(np.mean(tree.query(reference[:: max(1, len(reference) // 3000)])[0]))
+    return placed.astype(np.float32), gap
 
 
 def orient_outwards(vertices: np.ndarray, faces: np.ndarray, size: int = 512) -> np.ndarray:
