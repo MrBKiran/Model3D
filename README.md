@@ -92,6 +92,8 @@ for what has been run for real and what has not.
 - `backend/model3d/engine.py`: the TripoSR adapter. Marching cubes is done by
   scikit-image, so nothing has to be compiled.
 - `backend/model3d/cutout.py`: background removal (U^2-Net) on the CPU.
+- `backend/model3d/texture.py`: finds where the camera stood and puts the photo's own
+  pixels on the side it shows. Hidden sides keep the network's colours. Local app only.
 - `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
 
 ## Third-party parts

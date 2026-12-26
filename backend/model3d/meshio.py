@@ -1,4 +1,4 @@
-"""Write and check self-contained GLB files with vertex colour, and draw thumbnails."""
+"""Write and check self-contained GLB files with vertex colour or a photo texture, and draw thumbnails."""
 
 from __future__ import annotations
 
@@ -32,60 +32,94 @@ def srgb_to_linear(colors: np.ndarray) -> np.ndarray:
     return np.where(colors <= 0.04045, colors / 12.92, ((colors + 0.055) / 1.055) ** 2.4)
 
 
-def write_glb(vertices: np.ndarray, faces: np.ndarray, colors_srgb: np.ndarray) -> bytes:
+def write_glb(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    colors_srgb: np.ndarray,
+    normals: np.ndarray | None = None,
+    uvs: np.ndarray | None = None,
+    texture: Image.Image | None = None,
+) -> bytes:
+    """`texture` with `uvs` adds a photo texture; it is multiplied by the vertex colours."""
     if len(faces) == 0 or len(vertices) == 0:
         raise ValueError("The mesh is empty.")
     positions = np.asarray(vertices, dtype=np.float32)
     indices = np.asarray(faces, dtype=np.uint32).reshape(-1)
-    normals = vertex_normals(positions, np.asarray(faces))
+    if normals is None:
+        normals = vertex_normals(positions, np.asarray(faces))
     rgba = np.ones((len(positions), 4), dtype=np.float32)
     rgba[:, :3] = srgb_to_linear(np.asarray(colors_srgb, dtype=np.float32)[:, :3])
     colors = np.round(rgba * 65535).astype(np.uint16)
 
-    chunks = [positions.tobytes(), normals.tobytes(), colors.tobytes(), indices.tobytes()]
-    views, offset = [], 0
-    for i, chunk in enumerate(chunks):
-        target = ELEMENT_ARRAY_BUFFER if i == 3 else ARRAY_BUFFER
-        views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(chunk), "target": target})
-        offset += len(chunk)  # every chunk is already a multiple of 4 bytes
     count = len(positions)
+    attributes = {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2}
+    accessors = [
+        {
+            "bufferView": 0, "componentType": FLOAT, "count": count, "type": "VEC3",
+            "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist(),
+        },
+        {"bufferView": 1, "componentType": FLOAT, "count": count, "type": "VEC3"},
+        {"bufferView": 2, "componentType": UNSIGNED_SHORT, "normalized": True, "count": count, "type": "VEC4"},
+        {"bufferView": 3, "componentType": UNSIGNED_INT, "count": len(indices), "type": "SCALAR"},
+    ]
+    chunks = [
+        (positions.tobytes(), ARRAY_BUFFER),
+        (np.asarray(normals, dtype=np.float32).tobytes(), ARRAY_BUFFER),
+        (colors.tobytes(), ARRAY_BUFFER),
+        (indices.tobytes(), ELEMENT_ARRAY_BUFFER),
+    ]
+    material = {
+        "name": "vertex-colour",
+        "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 0.85},
+    }
+    extra: dict = {}
+    if texture is not None and uvs is not None:
+        attributes["TEXCOORD_0"] = len(accessors)
+        accessors.append({"bufferView": len(chunks), "componentType": FLOAT, "count": count, "type": "VEC2"})
+        chunks.append((np.asarray(uvs, dtype=np.float32).tobytes(), ARRAY_BUFFER))
+        encoded = BytesIO()
+        texture.convert("RGB").save(encoded, "JPEG", quality=92, subsampling=0)
+        extra = {
+            "images": [{"bufferView": len(chunks), "mimeType": "image/jpeg"}],
+            "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+            "textures": [{"source": 0, "sampler": 0}],
+        }
+        chunks.append((encoded.getvalue(), None))
+        material["name"] = "photo"
+        material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+
+    views, body, offset = [], [], 0
+    for chunk, target in chunks:
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(chunk)}
+        if target:
+            view["target"] = target
+        views.append(view)
+        chunk += b"\x00" * (-len(chunk) % 4)
+        body.append(chunk)
+        offset += len(chunk)
     document = {
         "asset": {"version": "2.0", "generator": "Model3D Studio"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": "model"}],
-        "meshes": [
-            {"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2}, "indices": 3, "material": 0}]}
-        ],
-        "materials": [
-            {
-                "name": "vertex-colour",
-                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 0.85},
-            }
-        ],
+        "meshes": [{"primitives": [{"attributes": attributes, "indices": 3, "material": 0}]}],
+        "materials": [material],
         "buffers": [{"byteLength": offset}],
         "bufferViews": views,
-        "accessors": [
-            {
-                "bufferView": 0, "componentType": FLOAT, "count": count, "type": "VEC3",
-                "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist(),
-            },
-            {"bufferView": 1, "componentType": FLOAT, "count": count, "type": "VEC3"},
-            {"bufferView": 2, "componentType": UNSIGNED_SHORT, "normalized": True, "count": count, "type": "VEC4"},
-            {"bufferView": 3, "componentType": UNSIGNED_INT, "count": len(indices), "type": "SCALAR"},
-        ],
+        "accessors": accessors,
+        **extra,
     }
     header = json.dumps(document, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
-    body = b"".join(chunks)
-    total = 12 + 8 + len(header) + 8 + len(body)
+    data = b"".join(body)
+    total = 12 + 8 + len(header) + 8 + len(data)
     return b"".join(
         [
             struct.pack("<4sII", b"glTF", 2, total),
             struct.pack("<I4s", len(header), b"JSON"),
             header,
-            struct.pack("<I4s", len(body), b"BIN\x00"),
-            body,
+            struct.pack("<I4s", len(data), b"BIN\x00"),
+            data,
         ]
     )
 

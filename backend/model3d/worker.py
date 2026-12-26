@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from PIL import Image
 
-from . import meshio
+from . import meshio, texture
 from .config import PRESETS, Settings, apply_cache_env
 from .db import Store
 from .engine import EngineUnavailable, OutOfMemory, TripoSREngine
@@ -104,17 +104,36 @@ def process_job(store: Store, engine, job: dict[str, Any], remove_background: Ca
             codes = None
             engine.release()
 
+        def add_photo_detail():
+            try:
+                return texture.project_photo(vertices, faces, colors, image, meshio.vertex_normals(vertices, faces))
+            except Exception:  # an extra: without it the model keeps the network's colours
+                log.warning("Job %s keeps plain colours\n%s", job_id, traceback.format_exc())
+                return None
+
+        # Only a cut-out photo has an outline to line the model up with.
+        textured = timed("adding_photo_detail", add_photo_detail) if has_transparency(image) else None
+
         def export():
-            data = meshio.write_glb(vertices, faces, colors)
+            if textured:
+                data = meshio.write_glb(
+                    textured.vertices, textured.faces, textured.colors,
+                    textured.normals, textured.uvs, textured.image,
+                )
+                drawn = (textured.vertices, textured.faces, textured.preview)
+            else:
+                data = meshio.write_glb(vertices, faces, colors)
+                drawn = (vertices, faces, colors)
             counts = meshio.validate_glb(data)
             partial = directory / "model.glb.part"
             partial.write_bytes(data)
             partial.replace(directory / "model.glb")
-            (directory / "thumb.png").write_bytes(meshio.thumbnail(vertices, faces, colors))
+            (directory / "thumb.png").write_bytes(meshio.thumbnail(*drawn))
             return counts, len(data)
 
         (vertex_count, triangle_count), size = timed("exporting", export)
         stats = {"seconds": timings, "glb_bytes": size, "peak_vram_mb": engine.peak_memory_mb()}
+        stats["photo_outline_match"] = round(textured.outline_match, 3) if textured else None
         store.update(
             job_id, state="ready", stage="ready", preset_used=preset.name, finished_at=time.time(),
             vertices=vertex_count, triangles=triangle_count, stats=stats, error=None,

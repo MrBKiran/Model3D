@@ -54,6 +54,7 @@ export const STAGE_LABELS: Record<string, string> = {
   removing_background: 'Removing background',
   reconstructing: 'Reconstructing',
   extracting_mesh: 'Extracting mesh',
+  adding_photo_detail: 'Adding photo detail',
   exporting: 'Exporting',
   ready: 'Ready',
   failed: 'Failed',
