@@ -145,8 +145,8 @@ def download_figure() -> None:
         run(git, "fetch", "-q", "--depth", "1", CODE_REPO, CODE_COMMIT, cwd=figure.code)
         run(git, "checkout", "-q", CODE_COMMIT, cwd=figure.code)
 
-    print("Downloading the Figure model (4.9 GB)…")
     model = figure.weights / "model.fp16.safetensors"
+    print("Checking the Figure model…" if model.is_file() else "Downloading the Figure model (4.9 GB)…")
     for name in WEIGHTS_FILES:
         if not (figure.weights / name).is_file():
             hf_hub_download(
