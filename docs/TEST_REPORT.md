@@ -63,9 +63,13 @@ Agreement with the PyTorch engine, from the same cutout at grid 192:
   samplings of the same mesh (object size 0.78).
 - Vertices: 26,862 in the browser, 26,682 in PyTorch.
 
-**WebGPU is not confirmed.** Headless Chromium only has a software imitation of a
-graphics card here. The model loaded and reconstruction started on it, but it had not
-finished when this report was written.
+**WebGPU path, software emulation only.** Headless Chromium has no graphics card here,
+only a software imitation of one (SwiftShader). A Draft run on it finished: 11,588
+vertices and 23,172 triangles, downloadable and still in the library after a reload.
+Against the PyTorch mesh at grid 192 the surfaces were 0.0041 apart on average (0.0030
+between two samplings of one mesh, object size 0.78) and vertex colours differed by
+about 1% of full scale. Reconstruction took about 33 minutes, which reflects the
+emulator and says nothing about speed on a real GPU.
 
 ## Not tested
 
