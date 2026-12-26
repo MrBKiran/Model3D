@@ -199,7 +199,7 @@ export default function App({ backend }: { backend: Backend }) {
         </section>
         <section
           aria-label="My models"
-          className={`${visible('library')} min-h-0 w-full border-border bg-surface ${libraryOpen ? 'lg:block' : 'lg:hidden'} lg:w-[280px] lg:shrink-0 lg:border-l`}
+          className={`${visible('library')} min-h-0 w-full border-border bg-surface ${libraryOpen ? 'lg:block' : 'lg:hidden'} lg:w-[300px] lg:shrink-0 lg:border-l`}
         >
           <Library
             jobs={cards}

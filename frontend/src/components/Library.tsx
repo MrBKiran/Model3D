@@ -128,7 +128,7 @@ export default function Library(props: Props) {
                     }}
                   />
                 ) : (
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1">
                     {!job.sample && <Button size="sm" label="Rename" onClick={() => setEditing(job.id)} />}
                     {job.state === 'ready' && (
                       <Button size="sm" label="Download" onClick={() => props.onDownload(job)} />
