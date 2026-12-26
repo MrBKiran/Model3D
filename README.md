@@ -48,10 +48,12 @@ uses [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) through
 textures, then lays your photo's own detail over the side it shows.
 
 ```bash
-py -3.12 scripts/install.py --full-3d   # Windows with an NVIDIA GPU, about 7 GB more
+py -3.12 scripts/install.py --full-3d   # Windows with an NVIDIA GPU, about 10 GB more
 ```
 
-Restart the app, choose **Full 3D** and press Generate. Allow a few minutes per picture.
+Restart the app, choose **Full 3D** and press Generate. Allow several minutes per picture.
+It builds at resolution 1024 and keeps up to 800,000 triangles; if the GPU runs out of
+memory it falls back to 512.
 
 What to expect:
 

@@ -66,15 +66,28 @@ class Status:
             self._publish()
 
 
-def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int) -> tuple[bytes, tuple, float | None, bool]:
+def build_full_3d(
+    full: Trellis, image: Image.Image, directory, timed, seed: int
+) -> tuple[bytes, tuple, float | None, bool, int]:
     """Every side of the object from TRELLIS.2, then the photo itself on the side it shows.
 
     Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match, whether
-    the photo was laid on).
+    the photo was laid on, the resolution used).
     """
     subject, raw = directory / "full_input.png", directory / "full.glb"
     image.save(subject)
-    timed("generating_all_sides", lambda: full.generate(subject, raw, directory / "trellis.log", seed))
+    resolutions = full.resolutions()
+    for attempt, resolution in enumerate(resolutions):
+        try:
+            timed(
+                "generating_all_sides",
+                lambda: full.generate(subject, raw, directory / "trellis.log", seed, resolution),
+            )
+            break
+        except OutOfMemory:
+            log.warning("Out of GPU memory at resolution %d", resolution)
+            if attempt == len(resolutions) - 1:
+                raise
     data = raw.read_bytes()
 
     def add_photo_detail():
@@ -86,10 +99,8 @@ def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int
             normals = meshio.vertex_normals(vertices, faces)
             blended = texture.blend_photo(vertices, faces, uvs, base, image, normals)
             if blended is None:
+                log.info("Photo detail skipped: the camera could not be matched closely enough")
                 return data, None
-            if blended.image is None:
-                log.info("Photo detail skipped: outline match %.3f", blended.outline_match)
-                return data, blended.outline_match
             return meshio.replace_base_color(data, blended.image), blended.outline_match
         except Exception:  # an extra: without it the model keeps the generated texture
             log.warning("The full 3D model keeps its own texture\n%s", traceback.format_exc())
@@ -102,7 +113,7 @@ def build_full_3d(full: Trellis, image: Image.Image, directory, timed, seed: int
         raise ValueError("Full 3D produced a model without a texture. Its log is in the job's folder.")
     vertices, faces, uvs, base = model
     raw.unlink()
-    return data, (vertices, faces, texture.sample_texture(base, uvs)), match, data != generated
+    return data, (vertices, faces, texture.sample_texture(base, uvs)), match, data != generated, resolution
 
 
 def process_job(
@@ -153,11 +164,16 @@ def process_job(
             )
 
         if whole:
-            engine.release()  # the other program needs the GPU memory
             seed = secrets.randbelow(2**31)  # a new one each time, so trying again differs
-            data, drawn, match, added = build_full_3d(full or Trellis(store.settings), image, directory, timed, seed)
+            engine.offload()  # the other program needs all of the GPU memory
+            try:
+                data, drawn, match, added, resolution = build_full_3d(
+                    full or Trellis(store.settings), image, directory, timed, seed
+                )
+            finally:
+                engine.restore()
             saved = timed("exporting", lambda: save(data, drawn))
-            finish(saved, FULL_3D, None, match, seed=seed, photo_detail=added)
+            finish(saved, FULL_3D, None, match, seed=seed, photo_detail=added, resolution=resolution)
             return
 
         framed = frame_on_grey(image)

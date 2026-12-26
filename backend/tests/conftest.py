@@ -34,6 +34,12 @@ class FakeEngine:
     def release(self):
         pass
 
+    def offload(self):
+        pass
+
+    def restore(self):
+        pass
+
     def reconstruct(self, image):
         self.seen.append(image)
         return image

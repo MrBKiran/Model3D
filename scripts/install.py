@@ -2,7 +2,7 @@
 
     python scripts/install.py          (NVIDIA GPU)
     python scripts/install.py --cpu    (no GPU: works, but very slowly)
-    python scripts/install.py --full-3d  (adds Full 3D: Windows, NVIDIA, 7 GB more)
+    python scripts/install.py --full-3d  (adds Full 3D: Windows, NVIDIA, 10 GB more)
 
 This is the only step that needs the internet. It downloads several GB.
 """
@@ -47,6 +47,8 @@ TRELLIS_SHA256 = {
     "shape_dec.gguf": "0de7c7a675022dd8696d526a9279e5a50b2a35c8a79452f434a72dc53d40f169",
     "tex_flow_512.gguf": "389a2cbdda59d53b21e5989650d9d36b7ac603266eaef06712cd07a9fc377210",
     "tex_dec.gguf": "88b4fced46455e02f316664d5c43584a311921dd9a1cdc1b7b7d981cca9214d4",
+    "shape_flow_1024.gguf": "997e9fc10ab95fda11c4cd1cbaf425101980ac36a2ef80e9c83e0b9c4bfc9680",
+    "tex_flow_1024.gguf": "cb2cb3aee74ba09c018f918ed8c146bc7e4f96335b61fa0d1fc1ff1a7811e6da",
 }
 
 
@@ -86,7 +88,7 @@ def download_full_3d() -> None:
     """Runs inside the virtual environment."""
     sys.path.insert(0, str(ROOT / "backend"))
     from model3d.config import Settings
-    from model3d.trellis import MODEL_FILES, Trellis
+    from model3d.trellis import CASCADE_FILES, MODEL_FILES, Trellis
 
     os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")  # large files on slow links
     from huggingface_hub import hf_hub_download
@@ -110,8 +112,8 @@ def download_full_3d() -> None:
                     shutil.copyfileobj(source, target)
         archive.unlink()
 
-    print("Downloading the TRELLIS.2 models (6.4 GB)…")
-    for name in MODEL_FILES:
+    print("Downloading the TRELLIS.2 models (9 GB)…")
+    for name in (*MODEL_FILES, *CASCADE_FILES):
         path = full.models / name
         if path.is_file() and sha256(path) == TRELLIS_SHA256[name]:
             continue

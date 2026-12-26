@@ -13,7 +13,7 @@ from pathlib import Path
 from .config import Settings
 from .engine import OutOfMemory
 
-# The 512-resolution set in q8: what fits an 8 GB card.
+# q8 weights, which are about half the size of the originals.
 MODEL_FILES = (
     "dinov3.gguf",
     "ss_flow.gguf",
@@ -23,7 +23,12 @@ MODEL_FILES = (
     "tex_flow_512.gguf",
     "tex_dec.gguf",
 )
-TIMEOUT_SECONDS = 30 * 60
+# With these too, the shape is refined at 1024 instead of stopping at 512: much finer detail.
+CASCADE_FILES = ("shape_flow_1024.gguf", "tex_flow_1024.gguf")
+# Triangles kept in the result. The program's own defaults (150k at 512, 300k at 1024)
+# smooth away bolts, seams and lettering that the model did generate.
+FACES = {512: 300_000, 1024: 800_000}
+TIMEOUT_SECONDS = 45 * 60
 SETUP_HINT = "Full 3D is not installed. Run `python scripts/install.py --full-3d`."
 
 
@@ -36,19 +41,27 @@ class Trellis:
     def available(self) -> bool:
         return self.program.is_file() and all((self.models / f).is_file() for f in MODEL_FILES)
 
-    def command(self, image: Path, output: Path, seed: int) -> list[str]:
-        return [
+    def resolutions(self) -> list[int]:
+        """Finest first: the next one is tried if the GPU runs out of memory."""
+        fine = all((self.models / f).is_file() for f in CASCADE_FILES)
+        return [1024, 512] if fine else [512]
+
+    def command(self, image: Path, output: Path, seed: int, resolution: int) -> list[str]:
+        command = [
             str(self.program), str(image), str(output),
             "--models", str(self.models),
-            "--res", "512",
+            "--res", str(resolution),
+            "--faces", str(FACES[resolution]),
             "--seed", str(seed),  # recorded with the job, so a result can be repeated
-            "--no-fa",  # the setting the results checked so far on an RTX 5050 were made with
             "--webp", "off",  # plain PNG textures, readable everywhere
             "--require-gpu",  # fail rather than fall back to hours on the CPU
             "--verbose",
         ]
+        # 1024 needs the program's fast attention to fit in memory. At 512 it stays off:
+        # the results checked on an RTX 5050 at that size were made without it.
+        return command if resolution > 512 else [*command, "--no-fa"]
 
-    def generate(self, image: Path, output: Path, log: Path, seed: int) -> None:
+    def generate(self, image: Path, output: Path, log: Path, seed: int, resolution: int) -> None:
         """A cut-out PNG in, a textured GLB out. The program's messages go to `log`."""
         if not self.available():
             raise ValueError(SETUP_HINT)
@@ -56,11 +69,11 @@ class Trellis:
         with open(log, "wb") as messages:
             try:
                 code = subprocess.run(
-                    self.command(image, output, seed), stdout=messages, stderr=subprocess.STDOUT,
+                    self.command(image, output, seed, resolution), stdout=messages, stderr=subprocess.STDOUT,
                     timeout=TIMEOUT_SECONDS, check=False,
                 ).returncode
             except subprocess.TimeoutExpired:
-                raise ValueError("Full 3D took over 30 minutes and was stopped.") from None
+                raise ValueError("Full 3D took over 45 minutes and was stopped.") from None
             except OSError as error:
                 raise ValueError(f"Full 3D could not start: {error.strerror or error}.") from None
         if code == 0 and output.is_file():

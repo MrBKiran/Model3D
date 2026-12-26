@@ -97,6 +97,16 @@ class TripoSREngine:
             return self.torch.cuda.max_memory_allocated(self.device) // 2**20
         return None
 
+    def offload(self) -> None:
+        """Move this model out of GPU memory while another program needs all of it."""
+        if self.device.startswith("cuda"):
+            self.model.to("cpu")
+            self.release()
+
+    def restore(self) -> None:
+        if self.device.startswith("cuda"):
+            self.model.to(self.device)
+
     def release(self) -> None:
         gc.collect()
         if self.device.startswith("cuda"):
