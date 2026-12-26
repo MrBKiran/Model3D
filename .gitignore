@@ -1,0 +1,14 @@
+.venv/
+vendor/
+weights/
+data/
+output/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.tsbuildinfo
+frontend/public/models/
+frontend/public/ort/
+.DS_Store

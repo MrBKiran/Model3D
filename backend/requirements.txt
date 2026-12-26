@@ -1,0 +1,16 @@
+# PyTorch is installed separately by scripts/install.py so it gets the CUDA build.
+fastapi==0.168.5
+uvicorn==0.58.0
+python-multipart==0.0.37
+pillow==13.0.0
+numpy==2.5.5
+trimesh==5.2.6
+scikit-image==0.26.0
+rembg==2.0.98
+onnxruntime==1.32.0
+# TripoSR's checkpoint uses the transformers 4.x layer names; 5.x renamed them.
+transformers==4.57.6
+huggingface-hub==0.36.2
+einops==0.8.2
+omegaconf==2.4.0
+imageio==2.39.0

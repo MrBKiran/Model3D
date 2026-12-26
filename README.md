@@ -1,0 +1,108 @@
+# Model3D Studio
+
+Turn one photo into a coloured 3D model (GLB), using free, open-source parts.
+No paid API and no account.
+
+It runs two ways from the same interface:
+
+| | Local app | In the browser |
+| --- | --- | --- |
+| Where the model runs | Your NVIDIA GPU (Python worker) | The visitor's GPU, through WebGPU |
+| Hosting | Your computer only (`127.0.0.1`) | Any static host, for free |
+| Photos | Stay on your computer | Stay in the browser; nothing is uploaded |
+| First download | About 2 GB at setup | About 485 MB on first use |
+| Library | SQLite and files in `data/` | IndexedDB in that browser |
+| Quality presets (mesh grid) | Draft 192, Standard 256 | Draft 128, Standard 192 |
+
+> The AI estimates details it can't see. For best results, show the whole object
+> against a plain background. Sizes, hidden parts and fitness for 3D printing are
+> not guaranteed.
+
+## Run it on your computer (RTX 5050 or similar)
+
+You need an NVIDIA driver (`nvidia-smi` must work), Python 3.12 or 3.13,
+Node.js 22.12 or newer, git, and about 10 GB of free disk. You do not need the CUDA
+toolkit or a C++ compiler.
+
+```bash
+git clone https://github.com/MrBKiran/Model3D.git
+cd Model3D
+python scripts/install.py      # once; on Windows: py -3.12 scripts/install.py
+python scripts/verify_gpu.py   # proves the GPU pipeline and writes output/check/report.md
+python scripts/run.py          # then open http://127.0.0.1:8000
+```
+
+`verify_gpu.py` blocks outside network access, generates two different models,
+and records load time, time per stage, peak GPU memory and file size. Test your own
+photo with `--image truck.jpg`. Please keep the report: it is the first real
+measurement on your hardware.
+
+If generation runs out of GPU memory with Standard, it retries once with Draft and
+says so on the model. Closing other GPU apps frees memory.
+
+## Host it for free
+
+The in-browser mode is a static site, so there is no server to pay for.
+
+1. Merge the code to your default branch.
+2. In the repository, open **Settings > Pages** and set **Source** to **GitHub Actions**.
+3. Open **Actions > Publish to GitHub Pages > Run workflow**.
+
+Nothing is published until you do this. What to know (checked December 2026):
+
+- [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits):
+  1 GB site, 100 GB a month soft bandwidth, and not for running a commercial
+  software-as-a-service.
+- The model files (485 MB) come from the
+  [cgb/triposr-onnx-webgpu](https://huggingface.co/cgb/triposr-onnx-webgpu) repository on
+  Hugging Face, not from your site. This is a third-party export of TripoSR. The
+  site depends on it staying online; mirror it and set `VITE_MODEL_BASE_URL` to
+  remove that dependency.
+- Visitors need a browser with WebGPU and a GPU with enough free memory. Without
+  WebGPU it falls back to the CPU, which takes minutes.
+- [Cloudflare Pages](https://developers.cloudflare.com/pages/platform/limits/) caps files
+  at 25 MiB, and the ONNX runtime file is about 27 MiB, so use GitHub Pages.
+- No free tier is promised forever. A static site is the easiest thing to move.
+
+Other options, not set up here:
+
+- [Hugging Face ZeroGPU](https://huggingface.co/docs/hub/spaces-zerogpu) gives a free
+  cloud GPU with a small daily quota per visitor (2 minutes signed out, 5 signed
+  in). It needs a Gradio app.
+- Your own PC as the server needs sign-in, quotas and a tunnel first. The app
+  deliberately listens only on `127.0.0.1` today.
+
+## Develop and test
+
+```bash
+pip install -r backend/requirements-dev.txt   # inside .venv
+pytest backend/tests                          # API and worker, with a stand-in engine
+cd frontend && npm ci && npm test && npm run build
+npm run dev                                   # proxies /api to 127.0.0.1:8000
+```
+
+The automated tests never run TripoSR. See [docs/TEST_REPORT.md](docs/TEST_REPORT.md)
+for what has been run for real and what has not.
+
+## How it fits together
+
+- `backend/model3d/api.py`: FastAPI. Validates uploads, queues jobs, serves files.
+  It never loads the 3D model.
+- `backend/model3d/worker.py`: one process, one loaded model, one job at a time.
+- `backend/model3d/engine.py`: the TripoSR adapter. Marching cubes is done by
+  scikit-image, so nothing has to be compiled.
+- `backend/model3d/cutout.py`: background removal (U^2-Net) on the CPU.
+- `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
+
+## Third-party parts
+
+| Part | Used for | Licence |
+| --- | --- | --- |
+| [TripoSR](https://github.com/VAST-AI-Research/TripoSR) | Image to 3D | MIT |
+| [triposr-onnx-webgpu](https://huggingface.co/cgb/triposr-onnx-webgpu) | TripoSR for browsers | MIT (encoder Apache-2.0) |
+| [rembg](https://github.com/danielgatis/rembg), [U^2-Net](https://github.com/xuebinqin/U-2-Net) | Cutout | MIT, Apache-2.0 |
+| three.js, React, ONNX Runtime | Interface and browser inference | MIT |
+| FastAPI, PyTorch, trimesh, scikit-image | Server and worker | MIT or BSD |
+
+Stable Fast 3D (textured output) is left out: its weights are gated and its licence
+is not an open-source one.
