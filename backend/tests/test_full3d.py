@@ -146,6 +146,24 @@ def test_fine_detail_is_kept_from_the_raw_mesh(tmp_path):
     assert mesh.is_winding_consistent and mesh.volume > 0  # every triangle faces outwards
 
 
+@pytest.mark.parametrize("real", [False, True])
+def test_loose_piece_outside_the_model_is_dropped(tmp_path, real):
+    ply, _, small = raw_and_coarse(tmp_path)
+    piece = trimesh.creation.torus(major_radius=0.03, minor_radius=0.01, major_sections=28, minor_sections=10)
+    piece.apply_translation((0.75, 0, 0))  # beyond the end of the model
+    piece.visual.vertex_colors = np.tile(np.array([200, 30, 30, 255], np.uint8), (len(piece.vertices), 1))
+    raw = trimesh.util.concatenate([trimesh.load(ply, process=False), piece])
+    raw.export(ply)
+    y_up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], np.float32)
+    reference = np.concatenate([small, np.asarray(piece.vertices, np.float32) @ y_up.T]) if real else small
+
+    vertices, faces, _ = detail.from_raw(ply, reference, target=1_000_000)
+
+    assert len(faces) == len(raw.faces) - (0 if real else len(piece.faces))
+    assert np.allclose(vertices.min(axis=0), reference.min(axis=0), atol=0.01)
+    assert np.allclose(vertices.max(axis=0), reference.max(axis=0), atol=0.01)
+
+
 @needs_scripts
 def test_full_3d_job_uses_the_raw_mesh(client, settings, store, tmp_path):
     ply, data, _ = raw_and_coarse(tmp_path)

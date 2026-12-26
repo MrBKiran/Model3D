@@ -23,6 +23,7 @@ from .texture import surface_samples
 
 TARGET_FACES = 1_000_000  # about 30 MB as a GLB, which a laptop's browser still turns smoothly
 FRAGMENT_FACES = 500  # loose pieces smaller than this are noise from the shape decoder
+SMALL_PIECE = 0.01  # a loose piece with less than this share of the triangles may be debris
 
 
 def from_raw(path: Path, reference: np.ndarray, target: int = TARGET_FACES):
@@ -40,18 +41,43 @@ def from_raw(path: Path, reference: np.ndarray, target: int = TARGET_FACES):
         colors = colors[cKDTree(vertices).query(points, workers=-1)[1]]
         vertices = points
     vertices, faces, colors = drop_fragments(vertices, faces, colors)
-    vertices = match_axes(vertices, reference)
+    vertices, faces, colors = place(vertices, faces, colors, reference)
     return vertices, orient_outwards(vertices, faces), colors
 
 
-def drop_fragments(vertices, faces, colors, smallest: int = FRAGMENT_FACES):
+def piece_of_faces(vertices, faces) -> np.ndarray:
+    """A label per triangle: the same for triangles that hang together."""
     links = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
     graph = coo_matrix((np.ones(len(links), dtype=np.int8), (links[:, 0], links[:, 1])), shape=(len(vertices),) * 2)
-    _, label = connected_components(graph, directed=False)
-    sizes = np.bincount(label[faces[:, 0]], minlength=label.max() + 1)
-    kept = faces[sizes[label[faces[:, 0]]] >= min(smallest, sizes.max())]
-    used, faces = np.unique(kept, return_inverse=True)
+    return connected_components(graph, directed=False)[1][faces[:, 0]]
+
+
+def keep_faces(vertices, faces, colors, keep):
+    """The mesh with only the triangles in `keep`, and the vertices they use."""
+    used, faces = np.unique(faces[keep], return_inverse=True)
     return vertices[used], faces.reshape(-1, 3), colors[used]
+
+
+def drop_fragments(vertices, faces, colors, smallest: int = FRAGMENT_FACES):
+    piece = piece_of_faces(vertices, faces)
+    sizes = np.bincount(piece)
+    return keep_faces(vertices, faces, colors, sizes[piece] >= min(smallest, sizes.max()))
+
+
+def place(vertices, faces, colors, reference):
+    """Lay the raw mesh onto `reference`, and drop loose pieces floating outside it."""
+    piece = piece_of_faces(vertices, faces)
+    small = np.bincount(piece)[piece] < SMALL_PIECE * len(faces)
+    # The meshes are matched by their bounding boxes. A floating piece would stretch the box,
+    # but a real thin part belongs in it: try it both ways and take the closer fit.
+    outlines = [vertices] if small.all() or not small.any() else [vertices, vertices[np.unique(faces[~small])]]
+    placed, _ = min((match_axes(vertices, reference, outline) for outline in outlines), key=lambda fit: fit[1])
+
+    low, high = reference.min(axis=0), reference.max(axis=0)
+    margin = 0.02 * (high - low).max()
+    outside = ((placed < low - margin) | (placed > high + margin)).any(axis=1)
+    sticks_out = np.bincount(piece, weights=outside[faces].any(axis=1)) > 0
+    return keep_faces(placed, faces, colors, ~(small & sticks_out[piece]))
 
 
 def _turns():
@@ -64,20 +90,23 @@ def _turns():
                 yield turn
 
 
-def match_axes(vertices: np.ndarray, reference: np.ndarray) -> np.ndarray:
-    """Turn, scale and move `vertices` onto `reference`, a coarser copy of the same shape."""
+def match_axes(vertices: np.ndarray, reference: np.ndarray, outline: np.ndarray) -> tuple[np.ndarray, float]:
+    """Turn, scale and move `vertices` onto `reference`, a coarser copy of the same shape.
+
+    `outline` holds the vertices whose box is matched. Also returns how far apart the two are.
+    """
 
     def box(points):
         low, high = points.min(axis=0), points.max(axis=0)
         return (low + high) / 2, max(float((high - low).max()), 1e-9)
 
-    centre, size = box(vertices)
+    centre, size = box(outline)
     goal_centre, goal_size = box(reference)
     unit = (vertices - centre) / size
     goal = ((reference - goal_centre) / goal_size)[:: max(1, len(reference) // 3000)]
     tree = cKDTree(unit[:: max(1, len(unit) // 100_000)])
-    turn = min(_turns(), key=lambda t: float(np.mean(tree.query(goal @ t)[0])))
-    return ((unit @ turn.T) * goal_size + goal_centre).astype(np.float32)
+    gap, turn = min(((float(np.mean(tree.query(goal @ t)[0])), t) for t in _turns()), key=lambda fit: fit[0])
+    return ((unit @ turn.T) * goal_size + goal_centre).astype(np.float32), gap
 
 
 def orient_outwards(vertices: np.ndarray, faces: np.ndarray, size: int = 512) -> np.ndarray:

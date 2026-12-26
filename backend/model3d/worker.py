@@ -21,7 +21,7 @@ from .trellis import Trellis
 
 log = logging.getLogger("model3d.worker")
 
-MIN_FINE_MATCH = 0.8  # below this the photo would sit visibly off the Full 3D shape
+MIN_FINE_MATCH = 0.9  # below this the photo would sit visibly off the Full 3D shape
 FULL_OOM_MESSAGE = (
     "The GPU ran out of memory in Full 3D. Close other GPU apps and try again, or use Standard. "
     "Your photo was kept."
