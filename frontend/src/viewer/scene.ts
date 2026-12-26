@@ -9,8 +9,6 @@ export interface Counts {
   triangles: number
 }
 
-const BACKGROUND = 0x1b1d22
-
 function meshes(root: THREE.Object3D): THREE.Mesh[] {
   const found: THREE.Mesh[] = []
   root.traverse((child) => {
@@ -51,11 +49,12 @@ function fit(camera: THREE.PerspectiveCamera, object: THREE.Object3D) {
 }
 
 export class ViewerScene {
-  private renderer = new THREE.WebGLRenderer({ antialias: true })
+  // Transparent, so the panel's theme colour is the background.
+  private renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100)
   private controls: OrbitControls
-  private grid = new THREE.GridHelper(4, 20, 0x4a4e58, 0x30333b)
+  private grid = new THREE.GridHelper(4, 20, 0x525252, 0x333333)
   private model: THREE.Object3D | null = null
   private originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
   private clay = new THREE.MeshStandardMaterial({ color: 0xbdb6ac, roughness: 0.9 })
@@ -66,7 +65,6 @@ export class ViewerScene {
   private observer: ResizeObserver
 
   constructor(private container: HTMLElement) {
-    this.scene.background = new THREE.Color(BACKGROUND)
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.renderer.domElement.className = 'block h-full w-full'
     this.renderer.domElement.setAttribute('aria-label', '3D view. Drag to orbit, scroll to zoom, right-drag to pan.')

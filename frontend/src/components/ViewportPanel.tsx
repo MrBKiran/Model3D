@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Text } from '@astryxdesign/core/Text'
+import { ToggleButton } from '@astryxdesign/core/ToggleButton'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { STAGE_LABELS, type Job } from '../types.ts'
 import { ViewerScene, type Counts, type ViewMode } from '../viewer/scene.ts'
 
@@ -6,6 +13,17 @@ interface Props {
   job: Job | undefined
   /** Fetches the selected model's GLB. */
   loadModel: (id: string) => Promise<Blob>
+}
+
+/** A small line of text that stays readable over the model. */
+function Chip({ children }: { children: ReactNode }) {
+  return (
+    <p className="rounded-md bg-popover px-2 py-1">
+      <Text type="supporting" color="secondary">
+        {children}
+      </Text>
+    </p>
+  )
 }
 
 export default function ViewportPanel({ job, loadModel }: Props) {
@@ -52,88 +70,81 @@ export default function ViewportPanel({ job, loadModel }: Props) {
   useEffect(() => scene.current?.setGrid(grid), [grid])
 
   const working = job && (job.state === 'queued' || job.state === 'running')
-  const button = 'rounded-md bg-ink/80 px-2.5 py-1.5 text-xs backdrop-blur'
+  const toolbar = 'pointer-events-auto flex gap-1 rounded-lg bg-popover p-1 shadow-sm'
+  const failure = problem || (job?.state === 'failed' ? job.error : null)
   return (
-    <div ref={frame} className="relative h-full min-h-0 bg-panel">
+    <div ref={frame} className="relative h-full min-h-0 bg-body">
       <div ref={holder} className="absolute inset-0" />
 
       <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start justify-between gap-1">
-      <div className="pointer-events-auto flex gap-1" role="group" aria-label="Preview mode">
-        {(['colour', 'clay', 'wireframe'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={mode === value}
-            onClick={() => setMode(value)}
-            className={`${button} capitalize ${mode === value ? 'ring-1 ring-accent' : 'text-muted'}`}
-          >
-            {value}
-          </button>
-        ))}
-      </div>
-      <div className="pointer-events-auto flex gap-1">
-        <button type="button" className={button} aria-pressed={grid} onClick={() => setGrid((v) => !v)}>
-          Grid
-        </button>
-        <button type="button" className={button} onClick={() => scene.current?.reset()}>
-          Reset view
-        </button>
-        <button
-          type="button"
-          className={button}
-          onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current?.requestFullscreen())}
-        >
-          Fullscreen
-        </button>
-      </div>
+        <div className={toolbar}>
+          <SegmentedControl label="Preview mode" value={mode} onChange={(value) => setMode(value as ViewMode)}>
+            <SegmentedControlItem value="colour" label="Colour" />
+            <SegmentedControlItem value="clay" label="Clay" />
+            <SegmentedControlItem value="wireframe" label="Wireframe" />
+          </SegmentedControl>
+        </div>
+        <div className={toolbar}>
+          <ToggleButton label="Grid" isPressed={grid} onPressedChange={setGrid} />
+          <Button variant="ghost" label="Reset view" onClick={() => scene.current?.reset()} />
+          <Button
+            variant="ghost"
+            label="Fullscreen"
+            onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current?.requestFullscreen())}
+          />
+        </div>
       </div>
 
       {working && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center" aria-live="polite">
-          <div className="w-64 rounded-xl bg-ink/90 p-4 text-center">
-            <p className="text-sm font-semibold">
-              {job.state === 'queued' && job.queuePosition
-                ? `Queued · #${job.queuePosition}`
-                : (STAGE_LABELS[job.stage] ?? job.stage)}
-            </p>
-            <div
-              role="progressbar"
-              aria-label="Progress"
-              aria-valuenow={job.progress === null ? undefined : Math.round(job.progress * 100)}
-              className="mt-3 h-1.5 overflow-hidden rounded bg-line"
-            >
-              {job.progress === null ? (
-                <div className="indeterminate h-full w-1/3 bg-accent" />
-              ) : (
-                <div className="h-full bg-accent" style={{ width: `${job.progress * 100}%` }} />
-              )}
+          <Card width={256} padding={4}>
+            <div className="space-y-3 text-center">
+              <Text as="p" display="block" type="label">
+                {job.state === 'queued' && job.queuePosition
+                  ? `Queued · #${job.queuePosition}`
+                  : (STAGE_LABELS[job.stage] ?? job.stage)}
+              </Text>
+              <ProgressBar
+                label="Progress"
+                isLabelHidden
+                isIndeterminate={job.progress === null}
+                value={Math.round((job.progress ?? 0) * 100)}
+              />
             </div>
+          </Card>
+        </div>
+      )}
+
+      {(failure || !job) && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
+          <div className="max-w-sm">
+            {failure ? (
+              <Banner status="error" title={failure} />
+            ) : (
+              <Card padding={4}>
+                <Text type="body" color="secondary">
+                  Add a photo to make your first model.
+                </Text>
+              </Card>
+            )}
           </div>
         </div>
       )}
 
-      {(problem || job?.state === 'failed' || !job) && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center">
-          <p className="max-w-sm rounded-xl bg-ink/90 p-4 text-sm text-muted">
-            {problem || job?.error || 'Add a photo to make your first model.'}
-          </p>
-        </div>
-      )}
-
-      <div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2 text-xs">
-        <p className="rounded-md bg-ink/80 px-2 py-1 text-muted">
+      <div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
+        <Chip>
           {counts
             ? `${counts.triangles.toLocaleString()} triangles · ${counts.vertices.toLocaleString()} vertices`
             : ' '}
-        </p>
+        </Chip>
         {job?.state === 'ready' && (
-          <p className="rounded-md bg-ink/80 px-2 py-1 text-muted">
+          <Chip>
             {job.sample
               ? 'Sample: a hand-built toy truck, not made from a photo.'
               : `Colour is stored per vertex · ${job.presetUsed === 'draft' ? 'Draft' : 'Standard'} preset${
                   job.preset !== job.presetUsed ? ' (retried after running out of memory)' : ''
                 }`}
-          </p>
+          </Chip>
         )}
       </div>
     </div>

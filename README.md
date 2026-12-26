@@ -95,6 +95,7 @@ for what has been run for real and what has not.
 - `backend/model3d/texture.py`: finds where the camera stood and puts the photo's own
   pixels on the side it shows. Hidden sides keep the network's colours. Local app only.
 - `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
+- `frontend/src/theme/`: the Astryx theme. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Third-party parts
 
@@ -104,6 +105,8 @@ for what has been run for real and what has not.
 | [triposr-onnx-webgpu](https://huggingface.co/cgb/triposr-onnx-webgpu) | TripoSR for browsers | MIT (encoder Apache-2.0) |
 | [rembg](https://github.com/danielgatis/rembg), [U^2-Net](https://github.com/xuebinqin/U-2-Net) | Cutout | MIT, Apache-2.0 |
 | three.js, React, ONNX Runtime | Interface and browser inference | MIT |
+| [Astryx](https://github.com/meta/astryx) | Design system | MIT |
+| Figtree font (ships with Astryx's theme) | Interface text | SIL OFL 1.1 |
 | FastAPI, PyTorch, trimesh, scikit-image | Server and worker | MIT or BSD |
 
 Stable Fast 3D (textured output) is left out: its weights are gated and its licence

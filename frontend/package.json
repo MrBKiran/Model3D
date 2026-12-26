@@ -10,9 +10,13 @@
     "dev": "vite",
     "build": "node scripts/fetch-models.mjs && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "theme": "npx --yes @astryxdesign/cli@0.7.36 theme build src/theme/studio.theme.ts"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.36",
+    "@astryxdesign/theme-neutral": "0.7.36",
+    "@stylexjs/stylex": "0.19.2",
     "onnxruntime-web": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

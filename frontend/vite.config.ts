@@ -7,6 +7,10 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   worker: { format: 'es' },
-  build: { chunkSizeWarningLimit: 1200 },
+  build: {
+    chunkSizeWarningLimit: 1200,
+    // three.js in its own file keeps each chunk under the warning size.
+    rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] } } },
+  },
   server: { proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false } } },
 })

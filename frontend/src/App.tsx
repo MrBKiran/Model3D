@@ -1,3 +1,10 @@
+import { AlertDialog } from '@astryxdesign/core/AlertDialog'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CreatePanel from './components/CreatePanel.tsx'
 import Library from './components/Library.tsx'
@@ -12,6 +19,29 @@ const SAMPLE_HIDDEN = 'model3d.sampleHidden'
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+const STATUS_VARIANT = { ok: 'success', busy: 'warning', warn: 'error' } as const
+
+/** The selected model's name, editable in place. Remounted when the selection or its name changes. */
+function NameField({ job, onRename }: { job: Job | undefined; onRename: (name: string) => void }) {
+  const [draft, setDraft] = useState(job?.name ?? '')
+  return (
+    <TextInput
+      label="Selected model name"
+      isLabelHidden
+      size="sm"
+      width="100%"
+      value={draft}
+      onChange={(value) => setDraft(value.slice(0, 80))}
+      isDisabled={!job || job.sample}
+      onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+      onBlur={() => {
+        const name = draft.trim()
+        if (job && name && name !== job.name) onRename(name)
+      }}
+    />
+  )
+}
+
 export default function App({ backend }: { backend: Backend }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -24,7 +54,6 @@ export default function App({ backend }: { backend: Backend }) {
   const [sampleThumbnail, setSampleThumbnail] = useState<string | null>(null)
   const [doomed, setDoomed] = useState<Job | null>(null)
   const [notice, setNotice] = useState('')
-  const dialog = useRef<HTMLDialogElement>(null)
   const sample = useMemo(() => sampleGlb(), [])
 
   useEffect(() => {
@@ -102,67 +131,58 @@ export default function App({ backend }: { backend: Backend }) {
       return
     }
     setDoomed(job)
-    dialog.current?.showModal()
   }
 
-  const tone = { ok: 'bg-ok', busy: 'bg-warn', warn: 'bg-bad' }[status.tone]
   const visible = (name: Tab) => (tab === name ? 'block' : 'hidden')
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-3 py-2">
-        <h1 className="shrink-0 text-sm font-bold tracking-tight">
-          <span className="text-accent">◆</span> Model3D Studio
-        </h1>
-        <input
-          key={`${selected?.id}:${selected?.name}`}
-          defaultValue={selected?.name ?? ''}
-          disabled={!selected || selected.sample}
-          aria-label="Selected model name"
-          maxLength={80}
-          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
-          onBlur={(event) => {
-            const name = event.currentTarget.value.trim()
-            if (selected && name && name !== selected.name) attempt(backend.rename(selected.id, name))
-          }}
-          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm enabled:hover:border-line disabled:text-muted"
-        />
-        <p className="flex shrink-0 items-center gap-2 text-xs" title={status.detail} aria-live="polite">
-          <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden />
-          {status.label}
+      <header className="flex items-center gap-3 border-b border-border bg-surface px-3 py-2">
+        <Text as="h1" type="label" weight="bold" textWrap="nowrap">
+          <span className="text-accent" aria-hidden>
+            ◆
+          </span>{' '}
+          Model3D Studio
+        </Text>
+        <div className="min-w-0 flex-1">
+          <div className="max-w-xs">
+            <NameField
+              key={`${selected?.id}:${selected?.name}`}
+              job={selected}
+              onRename={(name) => selected && attempt(backend.rename(selected.id, name))}
+            />
+          </div>
+        </div>
+        <p className="flex shrink-0 items-center gap-2" title={status.detail} aria-live="polite">
+          <StatusDot variant={STATUS_VARIANT[status.tone]} label={status.label} aria-hidden />
+          <Text type="supporting" color="primary">
+            {status.label}
+          </Text>
         </p>
-        <button
-          type="button"
-          className="hidden shrink-0 rounded-md border border-line px-2 py-1 text-xs lg:block"
-          aria-expanded={libraryOpen}
-          onClick={() => setLibraryOpen((open) => !open)}
-        >
-          {libraryOpen ? 'Hide library' : 'My models'}
-        </button>
+        <div className="hidden shrink-0 lg:block">
+          <Button
+            size="sm"
+            label={libraryOpen ? 'Hide library' : 'My models'}
+            aria-expanded={libraryOpen}
+            onClick={() => setLibraryOpen((open) => !open)}
+          />
+        </div>
       </header>
 
       {(status.tone === 'warn' && status.detail) || notice ? (
-        <p role="alert" className="border-b border-line bg-raised px-3 py-1.5 text-xs text-warn">
-          {notice || status.detail}
-        </p>
+        <Banner status="warning" container="section" title={notice || status.detail} />
       ) : null}
 
-      <nav className="grid grid-cols-3 border-b border-line text-sm lg:hidden" aria-label="Sections">
-        {(['create', 'viewer', 'library'] as const).map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-current={tab === name}
-            onClick={() => setTab(name)}
-            className={`py-2 capitalize ${tab === name ? 'border-b-2 border-accent font-semibold' : 'text-muted'}`}
-          >
-            {name}
-          </button>
-        ))}
+      <nav className="bg-surface lg:hidden" aria-label="Sections">
+        <TabList value={tab} onChange={(value) => setTab(value as Tab)} layout="fill" hasDivider>
+          <Tab value="create" label="Create" />
+          <Tab value="viewer" label="Viewer" />
+          <Tab value="library" label="Library" />
+        </TabList>
       </nav>
 
       <main className="flex min-h-0 flex-1">
-        <section aria-label="Create" className={`${visible('create')} w-full min-h-0 border-line lg:block lg:w-[300px] lg:shrink-0 lg:border-r`}>
+        <section aria-label="Create" className={`${visible('create')} w-full min-h-0 border-border bg-surface lg:block lg:w-[300px] lg:shrink-0 lg:border-r`}>
           <CreatePanel
             backend={backend}
             onCreated={(id) => {
@@ -178,7 +198,7 @@ export default function App({ backend }: { backend: Backend }) {
         </section>
         <section
           aria-label="My models"
-          className={`${visible('library')} min-h-0 w-full border-line ${libraryOpen ? 'lg:block' : 'lg:hidden'} lg:w-[280px] lg:shrink-0 lg:border-l`}
+          className={`${visible('library')} min-h-0 w-full border-border bg-surface ${libraryOpen ? 'lg:block' : 'lg:hidden'} lg:w-[280px] lg:shrink-0 lg:border-l`}
         >
           <Library
             jobs={cards}
@@ -196,22 +216,18 @@ export default function App({ backend }: { backend: Backend }) {
         </section>
       </main>
 
-      <dialog ref={dialog} className="w-80 rounded-xl border border-line bg-panel p-4" onClose={() => setDoomed(null)}>
-        <form method="dialog" className="space-y-3">
-          <p className="text-sm">
-            Delete <strong>{doomed?.name}</strong> and its files? This cannot be undone.
-          </p>
-          <div className="flex justify-end gap-2 text-sm">
-            <button className="rounded-md border border-line px-3 py-1.5">Keep</button>
-            <button
-              className="rounded-md bg-bad px-3 py-1.5 font-semibold text-ink"
-              onClick={() => doomed && attempt(backend.remove(doomed.id))}
-            >
-              Delete
-            </button>
-          </div>
-        </form>
-      </dialog>
+      <AlertDialog
+        isOpen={doomed !== null}
+        onOpenChange={(open) => !open && setDoomed(null)}
+        title="Delete this model?"
+        description={`Delete ${doomed?.name ?? ''} and its files? This cannot be undone.`}
+        cancelLabel="Keep"
+        actionLabel="Delete"
+        onAction={() => {
+          if (doomed) attempt(backend.remove(doomed.id))
+          setDoomed(null)
+        }}
+      />
     </div>
   )
 }

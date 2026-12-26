@@ -1,3 +1,10 @@
+import { Banner } from '@astryxdesign/core/Banner'
+import { Button } from '@astryxdesign/core/Button'
+import { FileInput } from '@astryxdesign/core/FileInput'
+import { List, ListItem } from '@astryxdesign/core/List'
+import { RadioList, RadioListItem } from '@astryxdesign/core/RadioList'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { Text } from '@astryxdesign/core/Text'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { hasTransparency } from '../engine/preprocess.ts'
 import { MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES, type Backend, type PresetId } from '../types.ts'
@@ -172,48 +179,56 @@ export default function CreatePanel({ backend, onCreated }: { backend: Backend; 
   // A new key after sending must not restart the cutout preview.
   const preview = single && (!single.isolated && !useOriginal && cutout.state === 'ready' ? cutout.url : single.url)
 
+  const addLabel = mode === 'single' ? 'Add a photo' : `Add up to ${MAX_BATCH} photos`
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
-        <div role="group" aria-label="Mode" className="grid grid-cols-2 gap-1 rounded-lg bg-ink p-1 text-sm">
-          {(['single', 'batch'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={mode === value}
-              onClick={() => switchMode(value)}
-              className={`rounded-md px-2 py-1.5 ${mode === value ? 'bg-raised font-semibold' : 'text-muted'}`}
-            >
-              {value === 'single' ? 'Single image' : 'Batch'}
-            </button>
-          ))}
-        </div>
-
-        <p className="text-xs leading-relaxed text-muted">
-          The AI estimates details it can’t see. For best results, show the whole object against a plain background.
-        </p>
-
-        <div
-          onDragOver={(event) => {
-            event.preventDefault()
-            setDragging(true)
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={drop}
-          className={`rounded-xl border-2 border-dashed ${dragging ? 'border-accent bg-raised' : 'border-line'}`}
+        <SegmentedControl
+          label="Mode"
+          value={mode}
+          onChange={(value) => switchMode(value as 'single' | 'batch')}
+          layout="fill"
         >
-          {preview ? (
-            <img src={preview} alt="Selected photo" className="checkerboard max-h-64 w-full rounded-[10px] object-contain" />
-          ) : (
-            <button type="button" onClick={() => input.current?.click()} className="w-full px-3 py-8 text-sm">
-              <span className="block font-semibold">
-                {mode === 'single' ? 'Add a photo' : `Add up to ${MAX_BATCH} photos`}
-              </span>
-              <span className="mt-1 block text-xs text-muted">Click, drop or paste · JPEG, PNG, WebP · 10 MB</span>
-              <span className="mt-2 block text-xs text-muted">Tip: a three-quarter view works well.</span>
-            </button>
-          )}
-        </div>
+          <SegmentedControlItem value="single" label="Single image" />
+          <SegmentedControlItem value="batch" label="Batch" />
+        </SegmentedControl>
+
+        <Text as="p" display="block" type="supporting" color="secondary">
+          The AI estimates details it can’t see. For best results, show the whole object against a plain background.
+        </Text>
+
+        {preview ? (
+          <div
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={drop}
+            className={`rounded-lg border-2 border-dashed ${dragging ? 'border-accent bg-muted' : 'border-border-strong'}`}
+          >
+            <img src={preview} alt="Selected photo" className="checkerboard max-h-64 w-full rounded-md object-contain" />
+          </div>
+        ) : (
+          <>
+            {/* Controlled and always empty: the chosen photos are checked and held by this panel. */}
+            <FileInput
+              key={mode}
+              mode="dropzone"
+              label={addLabel}
+              isLabelHidden
+              placeholder={addLabel}
+              accept={ACCEPT}
+              isMultiple={mode === 'batch'}
+              value={null}
+              onChange={(files) => void add(files ? [files].flat() : [])}
+            />
+            <Text as="p" display="block" type="supporting" color="secondary">
+              Click, drop or paste · JPEG, PNG, WebP · 10 MB. Tip: a three-quarter view works well.
+            </Text>
+          </>
+        )}
         <input
           ref={input}
           type="file"
@@ -227,101 +242,83 @@ export default function CreatePanel({ backend, onCreated }: { backend: Backend; 
         />
 
         {single && (
-          <div className="space-y-2 text-xs">
-            <div className="flex gap-2">
-              <button type="button" className="rounded-md border border-line px-2 py-1" onClick={() => input.current?.click()}>
-                Replace
-              </button>
-              <button type="button" className="rounded-md border border-line px-2 py-1" onClick={() => remove(single.key)}>
-                Remove
-              </button>
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" label="Replace" onClick={() => input.current?.click()} />
+              <Button size="sm" label="Remove" onClick={() => remove(single.key)} />
               {!single.isolated && (
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  label={useOriginal ? 'Use cutout' : 'Restore original'}
                   aria-pressed={useOriginal}
-                  className="ml-auto rounded-md border border-line px-2 py-1"
                   onClick={() => setUseOriginal((value) => !value)}
-                >
-                  {useOriginal ? 'Use cutout' : 'Restore original'}
-                </button>
+                />
               )}
             </div>
-            <p aria-live="polite" className="text-muted">
-              {single.isolated
-                ? 'Already isolated, so no background removal is needed.'
-                : useOriginal
-                  ? 'The original photo will be used, background included.'
-                  : cutout.state === 'working'
-                    ? 'Removing the background…'
-                    : cutout.state === 'ready'
-                      ? 'Check that thin parts survived the cutout.'
-                      : ''}
+            <p aria-live="polite">
+              <Text type="supporting" color="secondary">
+                {single.isolated
+                  ? 'Already isolated, so no background removal is needed.'
+                  : useOriginal
+                    ? 'The original photo will be used, background included.'
+                    : cutout.state === 'working'
+                      ? 'Removing the background…'
+                      : cutout.state === 'ready'
+                        ? 'Check that thin parts survived the cutout.'
+                        : ''}
+              </Text>
             </p>
             {!useOriginal && cutout.state === 'failed' && (
-              <p role="alert" className="text-bad">
-                {cutout.message} You can restore the original or upload a PNG with a transparent background.
-              </p>
+              <Banner
+                status="error"
+                title={`${cutout.message} You can restore the original or upload a PNG with a transparent background.`}
+              />
             )}
           </div>
         )}
 
         {mode === 'batch' && items.length > 0 && (
-          <ul className="space-y-1">
-            {items.map((item) => (
-              <li key={item.key} className="flex items-center gap-2 rounded-lg bg-raised p-1.5 text-xs">
-                <img src={item.url} alt="" className="checkerboard h-10 w-10 rounded object-cover" />
-                <span className="min-w-0 flex-1 truncate">{item.file.name}</span>
-                <button type="button" className="px-2 text-muted" onClick={() => remove(item.key)}>
-                  Remove
-                </button>
-              </li>
-            ))}
+          <>
+            <List density="compact">
+              {items.map((item) => (
+                <ListItem
+                  key={item.key}
+                  label={item.file.name}
+                  startContent={<img src={item.url} alt="" className="checkerboard h-10 w-10 rounded-sm object-cover" />}
+                  endContent={<Button size="sm" variant="ghost" label="Remove" onClick={() => remove(item.key)} />}
+                />
+              ))}
+            </List>
             {items.length < MAX_BATCH && (
-              <li>
-                <button type="button" className="text-xs text-muted underline" onClick={() => input.current?.click()}>
-                  Add more
-                </button>
-              </li>
+              <Button size="sm" variant="ghost" label="Add more" onClick={() => input.current?.click()} />
             )}
-          </ul>
+          </>
         )}
 
-        <fieldset className="space-y-1 text-sm">
-          <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Quality</legend>
+        <RadioList label="Quality" value={preset} onChange={(value: string) => setPreset(value as PresetId)}>
           {backend.presets.map((option) => (
-            <label key={option.id} className="flex cursor-pointer items-start gap-2 rounded-lg border border-line p-2">
-              <input
-                type="radio"
-                name="preset"
-                checked={preset === option.id}
-                onChange={() => setPreset(option.id)}
-                className="mt-1 accent-accent"
-              />
-              <span>
-                <span className="font-medium">{option.label}</span>
-                <span className="block text-xs text-muted">{option.hint}</span>
-              </span>
-            </label>
+            <RadioListItem key={option.id} value={option.id} label={option.label} description={option.hint} />
           ))}
-        </fieldset>
+        </RadioList>
 
         {errors.map((message) => (
-          <p key={message} role="alert" className="text-xs text-bad">
-            {message}
-          </p>
+          <Banner key={message} status="error" title={message} />
         ))}
-        <p className="text-xs text-muted">{backend.where}</p>
+        <Text as="p" display="block" type="supporting" color="secondary">
+          {backend.where}
+        </Text>
       </div>
 
-      <div className="border-t border-line p-3">
-        <button
-          type="button"
-          disabled={!canGenerate}
+      <div className="border-t border-border p-3">
+        <Button
+          variant="primary"
+          size="lg"
+          width="100%"
+          label={submitting ? 'Adding…' : mode === 'batch' && items.length > 1 ? `Generate ${items.length} models` : 'Generate'}
+          isDisabled={!canGenerate}
+          isLoading={submitting}
           onClick={() => void generate()}
-          className="w-full rounded-lg bg-accent px-3 py-2.5 font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {submitting ? 'Adding…' : mode === 'batch' && items.length > 1 ? `Generate ${items.length} models` : 'Generate'}
-        </button>
+        />
       </div>
     </div>
   )

@@ -1,3 +1,10 @@
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Item } from '@astryxdesign/core/Item'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
+import { Text } from '@astryxdesign/core/Text'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { useState } from 'react'
 import { STAGE_LABELS, type Job } from '../types.ts'
 
@@ -8,6 +15,35 @@ export function stateText(job: Job): string {
     return job.progress === null ? label : `${label} ${Math.round(job.progress * 100)}%`
   }
   return job.state === 'ready' ? 'Ready' : 'Failed'
+}
+
+const STATE_VARIANT = { queued: 'warning', running: 'warning', ready: 'success', failed: 'error' } as const
+
+function RenameForm({ name, onSave, onCancel }: { name: string; onSave: (name: string) => void; onCancel: () => void }) {
+  const [draft, setDraft] = useState(name)
+  return (
+    <form
+      className="mt-2 flex gap-1"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSave(draft)
+      }}
+    >
+      <div className="min-w-0 flex-1">
+        <TextInput
+          label="Model name"
+          isLabelHidden
+          size="sm"
+          width="100%"
+          value={draft}
+          onChange={(value) => setDraft(value.slice(0, 80))}
+          hasAutoFocus
+          onKeyDown={(event) => event.key === 'Escape' && onCancel()}
+        />
+      </div>
+      <Button size="sm" type="submit" label="Save" />
+    </form>
+  )
 }
 
 interface Props {
@@ -23,82 +59,90 @@ interface Props {
 
 export default function Library(props: Props) {
   const [editing, setEditing] = useState<string | null>(null)
-  const action = 'rounded border border-line px-1.5 py-0.5 text-xs'
   return (
     <div className="flex h-full flex-col">
       <div className="p-3 pb-2">
-        <input
+        <TextInput
           type="search"
-          value={props.search}
-          onChange={(event) => props.onSearch(event.target.value)}
+          label="Search models"
+          isLabelHidden
           placeholder="Search models"
-          aria-label="Search models"
-          className="w-full rounded-lg border border-line bg-ink px-2 py-1.5 text-sm"
+          startIcon="search"
+          width="100%"
+          value={props.search}
+          onChange={props.onSearch}
+          hasClear
         />
       </div>
       <ul className="flex-1 space-y-2 overflow-y-auto px-3 pb-3">
-        {props.jobs.length === 0 && <li className="text-sm text-muted">No models match.</li>}
+        {props.jobs.length === 0 && (
+          <li>
+            <EmptyState isCompact title="No models match." />
+          </li>
+        )}
         {props.jobs.map((job) => (
-          <li
-            key={job.id}
-            className={`rounded-xl border p-2 ${job.id === props.selectedId ? 'border-accent bg-raised' : 'border-line'}`}
-          >
-            <button type="button" onClick={() => props.onSelect(job.id)} className="flex w-full gap-2 text-left">
-              {job.thumbnailUrl ? (
-                <img src={job.thumbnailUrl} alt="" className="h-14 w-14 shrink-0 rounded-lg bg-ink object-contain" />
-              ) : (
-                <span aria-hidden className="h-14 w-14 shrink-0 rounded-lg bg-ink" />
-              )}
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">{job.name}</span>
-                <span
-                  className={`block text-xs ${job.state === 'failed' ? 'text-bad' : job.state === 'ready' ? 'text-muted' : 'text-warn'}`}
-                >
-                  {job.sample ? 'Sample · not made from a photo' : stateText(job)}
-                </span>
-                {!job.sample && (
-                  <time className="block text-xs text-muted">{new Date(job.createdAt).toLocaleString()}</time>
+          <li key={job.id}>
+            <Card padding={1} className={job.id === props.selectedId ? 'border-accent' : undefined}>
+              <Item
+                onClick={() => props.onSelect(job.id)}
+                isSelected={job.id === props.selectedId}
+                startContent={
+                  job.thumbnailUrl ? (
+                    <img src={job.thumbnailUrl} alt="" className="h-14 w-14 rounded-md bg-neutral object-contain" />
+                  ) : (
+                    <span aria-hidden className="block h-14 w-14 rounded-md bg-neutral" />
+                  )
+                }
+                label={job.name}
+                description={
+                  <span className="block">
+                    <span className="flex items-center gap-1.5">
+                      {!job.sample && <StatusDot variant={STATE_VARIANT[job.state]} label={job.state} aria-hidden />}
+                      <Text type="supporting" color="secondary">
+                        {job.sample ? 'Sample · not made from a photo' : stateText(job)}
+                      </Text>
+                    </span>
+                    {!job.sample && (
+                      <Text type="supporting" color="secondary" display="block">
+                        <time>{new Date(job.createdAt).toLocaleString()}</time>
+                      </Text>
+                    )}
+                  </span>
+                }
+              />
+              <div className="px-1 pt-1 pb-1">
+                {job.error && (
+                  <p className="mb-1 px-1">
+                    <Text type="supporting" color="inherit">
+                      <span className="text-error">{job.error}</span>
+                    </Text>
+                  </p>
                 )}
-              </span>
-            </button>
-            {job.error && <p className="mt-1 text-xs text-bad">{job.error}</p>}
-            {editing === job.id ? (
-              <form
-                className="mt-2 flex gap-1"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  props.onRename(job.id, new FormData(event.currentTarget).get('name') as string)
-                  setEditing(null)
-                }}
-              >
-                <input
-                  name="name"
-                  defaultValue={job.name}
-                  maxLength={80}
-                  autoFocus
-                  aria-label="Model name"
-                  onKeyDown={(event) => event.key === 'Escape' && setEditing(null)}
-                  className="min-w-0 flex-1 rounded border border-line bg-ink px-1.5 text-xs"
-                />
-                <button className={action}>Save</button>
-              </form>
-            ) : (
-              <div className="mt-2 flex gap-1">
-                {!job.sample && (
-                  <button type="button" className={action} onClick={() => setEditing(job.id)}>
-                    Rename
-                  </button>
+                {editing === job.id ? (
+                  <RenameForm
+                    name={job.name}
+                    onCancel={() => setEditing(null)}
+                    onSave={(name) => {
+                      props.onRename(job.id, name)
+                      setEditing(null)
+                    }}
+                  />
+                ) : (
+                  <div className="flex gap-1">
+                    {!job.sample && <Button size="sm" label="Rename" onClick={() => setEditing(job.id)} />}
+                    {job.state === 'ready' && (
+                      <Button size="sm" label="Download" onClick={() => props.onDownload(job)} />
+                    )}
+                    <Button
+                      size="sm"
+                      className="ml-auto"
+                      label={job.sample ? 'Hide' : job.state === 'queued' ? 'Cancel' : 'Delete'}
+                      onClick={() => props.onDelete(job)}
+                    />
+                  </div>
                 )}
-                {job.state === 'ready' && (
-                  <button type="button" className={action} onClick={() => props.onDownload(job)}>
-                    Download
-                  </button>
-                )}
-                <button type="button" className={`${action} ml-auto`} onClick={() => props.onDelete(job)}>
-                  {job.sample ? 'Hide' : job.state === 'queued' ? 'Cancel' : 'Delete'}
-                </button>
               </div>
-            )}
+            </Card>
           </li>
         ))}
       </ul>
