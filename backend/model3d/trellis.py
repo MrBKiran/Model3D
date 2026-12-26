@@ -25,9 +25,6 @@ MODEL_FILES = (
 )
 # With these too, the shape is refined at 1024 instead of stopping at 512: much finer detail.
 CASCADE_FILES = ("shape_flow_1024.gguf", "tex_flow_1024.gguf")
-# Triangles kept in the result. The program's own defaults (150k at 512, 300k at 1024)
-# smooth away bolts, seams and lettering that the model did generate.
-FACES = {512: 300_000, 1024: 800_000}
 TIMEOUT_SECONDS = 45 * 60
 SETUP_HINT = "Full 3D is not installed. Run `python scripts/install.py --full-3d`."
 
@@ -50,8 +47,7 @@ class Trellis:
         command = [
             str(self.program), str(image), str(output),
             "--models", str(self.models),
-            "--res", str(resolution),
-            "--faces", str(FACES[resolution]),
+            "--res", str(resolution),  # v0.8.1 keeps 300k triangles at 1024, 150k at 512
             "--seed", str(seed),  # recorded with the job, so a result can be repeated
             "--webp", "off",  # plain PNG textures, readable everywhere
             "--require-gpu",  # fail rather than fall back to hours on the CPU

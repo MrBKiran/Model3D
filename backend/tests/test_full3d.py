@@ -127,7 +127,10 @@ shutil.copy({str(result)!r}, sys.argv[2])"""
     job = client.get(f"/api/jobs/{job_id}").json()
     assert (job["state"], job["stats"]["resolution"]) == ("ready", used), job["error"]
     tried = calls.read_text().splitlines()
-    assert "--res 1024 --faces 800000" in tried[0] and "--no-fa" not in tried[0]
+    assert "--res 1024" in tried[0] and "--no-fa" not in tried[0]
+    # The pinned release (v0.8.1) stops at any option it does not know.
+    known = {"--models", "--res", "--seed", "--webp", "--require-gpu", "--verbose", "--no-fa"}
+    assert {word for line in tried for word in line.split() if word.startswith("--")} <= known
     assert len(tried) == (1 if fits else 2) and (fits or "--no-fa" in tried[1])
 
 

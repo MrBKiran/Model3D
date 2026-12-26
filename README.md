@@ -52,8 +52,8 @@ py -3.12 scripts/install.py --full-3d   # Windows with an NVIDIA GPU, about 10 G
 ```
 
 Restart the app, choose **Full 3D** and press Generate. Allow several minutes per picture.
-It builds at resolution 1024 and keeps up to 800,000 triangles; if the GPU runs out of
-memory it falls back to 512.
+It builds at resolution 1024 (about 300,000 triangles); if the GPU runs out of memory it
+falls back to 512 (about 150,000).
 
 What to expect:
 
