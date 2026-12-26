@@ -26,8 +26,9 @@ PRESETS = {
     "draft": Preset("draft", 192, 2048),
     "standard": Preset("standard", 256, 4096),
 }
-# "full" uses a different program (see trellis.py), so it has no marching-cubes settings.
+# "full" and "figure" use other models (see trellis.py and hunyuan.py), so no marching-cubes settings.
 FULL_3D = "full"
+FIGURE = "figure"
 
 
 def _path(name: str, default: Path) -> Path:
@@ -44,6 +45,7 @@ class Settings:
     weights_dir: Path = field(default_factory=lambda: _path("MODEL3D_WEIGHTS_DIR", REPO_ROOT / "weights"))
     vendor_dir: Path = field(default_factory=lambda: _path("MODEL3D_VENDOR_DIR", REPO_ROOT / "vendor" / "TripoSR"))
     trellis_dir: Path = field(default_factory=lambda: _path("MODEL3D_TRELLIS_DIR", REPO_ROOT / "vendor" / "trellis2"))
+    hunyuan_dir: Path = field(default_factory=lambda: _path("MODEL3D_HUNYUAN_DIR", REPO_ROOT / "vendor" / "hunyuan"))
     frontend_dist: Path = field(default_factory=lambda: _path("MODEL3D_FRONTEND_DIST", REPO_ROOT / "frontend" / "dist"))
     # "" means: use the CUDA GPU and report "setup required" if there is none.
     # "cpu" is an explicit opt-in for testing; it is many times slower.

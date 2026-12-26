@@ -65,6 +65,26 @@ What to expect:
   a pinned checksum; its contents have not been audited here.
 - It runs on your computer only. The free hosted page does not offer it.
 
+## Figure: people, drawings and characters (optional)
+
+Full 3D can turn a drawing into a flat card. **Figure** builds the shape with
+[Hunyuan3D-2](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) instead.
+
+```bash
+py -3.12 scripts/install.py --figure   # NVIDIA GPU, about 5 GB more
+```
+
+Restart the app, choose **Figure** and press Generate. Allow several minutes per picture;
+on an RTX 5050 it used up to 6 GB of GPU memory. What to expect:
+
+- The model makes shape only. Your picture is laid on the side it shows, and the colours of
+  the other sides are copied from TripoSR's coarser model, so they are soft and estimated.
+- Hair and other thin parts can come out stringy.
+- Hunyuan3D-2 is **not open source**. Its
+  [community licence](https://github.com/Tencent-Hunyuan/Hunyuan3D-2/blob/main/LICENSE)
+  is free to use within its terms, but does not apply in the European Union, the United
+  Kingdom or South Korea. Do not install it there.
+
 ## Host it for free
 
 The in-browser mode is a static site, so there is no server to pay for.
@@ -121,6 +141,7 @@ for what has been run for real and what has not.
   pixels on the side it shows. Hidden sides keep the network's colours. Local app only.
 - `backend/model3d/trellis.py`: runs the optional Full 3D program.
 - `backend/model3d/detail.py`: simplifies Full 3D's raw mesh and puts it the right way round.
+- `backend/model3d/hunyuan.py`, `figure.py`: the optional Figure preset.
 - `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
 - `frontend/src/theme/`: the Astryx theme. See [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -135,7 +156,9 @@ for what has been run for real and what has not.
 | [Astryx](https://github.com/meta/astryx) | Design system | MIT |
 | Figtree font (ships with Astryx's theme) | Interface text | SIL OFL 1.1 |
 | FastAPI, PyTorch, trimesh, scikit-image | Server and worker | MIT or BSD |
-| [fast-simplification](https://github.com/pyvista/fast-simplification) | Simplifying Full 3D meshes | MIT |
+| [fast-simplification](https://github.com/pyvista/fast-simplification) | Simplifying Full 3D and Figure meshes | MIT |
+| [Hunyuan3D-2](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) | Figure (optional) | [Tencent Hunyuan community licence](https://github.com/Tencent-Hunyuan/Hunyuan3D-2/blob/main/LICENSE) (not open source; excludes EU, UK, South Korea) |
+| [Diffusers](https://github.com/huggingface/diffusers), OpenCV | Figure (optional) | Apache-2.0 |
 | [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B), [trellis.cpp](https://github.com/pwilkin/trellis.cpp) | Full 3D (optional) | MIT |
 | DINOv3, inside the [Full 3D model set](https://huggingface.co/ilintar/trellis2-gguf) | Full 3D's image reader | [DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) (free to use, not open source) |
 

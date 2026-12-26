@@ -46,10 +46,11 @@ type Cutout = { state: 'idle' } | { state: 'working' } | { state: 'ready'; blob:
 interface Props {
   backend: Backend
   fullAvailable?: boolean
+  figureAvailable?: boolean
   onCreated: (id: string) => void
 }
 
-export default function CreatePanel({ backend, fullAvailable, onCreated }: Props) {
+export default function CreatePanel({ backend, fullAvailable, figureAvailable, onCreated }: Props) {
   const [mode, setMode] = useState<'single' | 'batch'>('single')
   const [items, setItems] = useState<Item[]>([])
   const [cutout, setCutout] = useState<Cutout>({ state: 'idle' })
@@ -302,7 +303,9 @@ export default function CreatePanel({ backend, fullAvailable, onCreated }: Props
         )}
 
         <RadioList label="Quality" value={preset} onChange={(value: string) => setPreset(value as PresetId)}>
-          {backend.presets.filter((option) => option.id !== 'full' || fullAvailable).map((option) => (
+          {backend.presets
+            .filter((option) => (option.id !== 'full' || fullAvailable) && (option.id !== 'figure' || figureAvailable))
+            .map((option) => (
             <RadioListItem key={option.id} value={option.id} label={option.label} description={option.hint} />
           ))}
         </RadioList>

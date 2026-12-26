@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from . import cutout
 from .config import (
+    FIGURE,
     FULL_3D,
     MAX_IMAGE_PIXELS,
     MAX_PENDING_JOBS,
@@ -30,6 +31,8 @@ from .config import (
 )
 from .db import LOCAL_OWNER, Store
 from .images import UploadError, decode_upload
+from .hunyuan import SETUP_HINT as FIGURE_SETUP_HINT
+from .hunyuan import Hunyuan
 from .trellis import SETUP_HINT, Trellis
 
 LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "::1"}
@@ -127,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "engines": [worker["engine"]] if worker.get("engine") and worker["state"] != "offline" else [],
             "queue_length": store.pending_count(),
             "full_3d": Trellis(settings).available(),
+            "figure": Hunyuan(settings).available(),
             "limits": {
                 "max_upload_bytes": MAX_UPLOAD_BYTES,
                 "max_image_pixels": MAX_IMAGE_PIXELS,
@@ -160,10 +164,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_key: str = Form(...),
         name: str = Form(""),
     ):
-        if preset not in PRESETS and preset != FULL_3D:
+        if preset not in PRESETS and preset not in (FULL_3D, FIGURE):
             raise HTTPException(422, "Unknown quality preset.")
         if preset == FULL_3D and not Trellis(settings).available():
             raise HTTPException(422, SETUP_HINT)
+        if preset == FIGURE and not Hunyuan(settings).available():
+            raise HTTPException(422, FIGURE_SETUP_HINT)
         if not REQUEST_KEY.fullmatch(request_key):
             raise HTTPException(422, "Invalid request key.")
         existing = store.find_by_key(LOCAL_OWNER, request_key)

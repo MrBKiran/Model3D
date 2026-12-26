@@ -186,6 +186,7 @@ export default function App({ backend }: { backend: Backend }) {
           <CreatePanel
             backend={backend}
             fullAvailable={status.fullAvailable}
+            figureAvailable={status.figureAvailable}
             onCreated={(id) => {
               select(id)
               setSearch('')

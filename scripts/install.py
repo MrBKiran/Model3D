@@ -25,6 +25,7 @@ from common import ROOT, VENV, VENV_PYTHON
 # cu128 builds support Blackwell GPUs (RTX 50 series) and need NVIDIA driver 570 or newer.
 # Newer CUDA builds exist, but they ask for newer drivers. 2.11.0 is the latest cu128 build.
 TORCH_VERSION = "2.11.0"
+TORCHVISION_VERSION = "0.26.0"  # the one built for that PyTorch; only Figure needs it
 TORCH_INDEX = {"gpu": "https://download.pytorch.org/whl/cu128", "cpu": "https://download.pytorch.org/whl/cpu"}
 
 # Pinned revisions, so a later upload cannot change what runs on your machine.
@@ -123,6 +124,39 @@ def download_full_3d() -> None:
             sys.exit(f"{name} does not match the expected checksum. Run setup again.")
 
 
+def download_figure() -> None:
+    """Runs inside the virtual environment."""
+    sys.path.insert(0, str(ROOT / "backend"))
+    from model3d.config import Settings
+    from model3d.hunyuan import (
+        CODE_COMMIT, CODE_REPO, WEIGHTS_FILES, WEIGHTS_FOLDER, WEIGHTS_REPO, WEIGHTS_SHA256, Hunyuan,
+    )
+
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+    from huggingface_hub import hf_hub_download
+
+    figure = Hunyuan(Settings())
+    if not (figure.code / "hy3dgen").is_dir():
+        git = shutil.which("git")
+        if git is None:
+            sys.exit("Git is needed to download the Figure code: install it, then run setup again.")
+        figure.code.mkdir(parents=True, exist_ok=True)
+        run(git, "init", "-q", cwd=figure.code)
+        run(git, "fetch", "-q", "--depth", "1", CODE_REPO, CODE_COMMIT, cwd=figure.code)
+        run(git, "checkout", "-q", CODE_COMMIT, cwd=figure.code)
+
+    print("Downloading the Figure model (4.9 GB)…")
+    model = figure.weights / "model.fp16.safetensors"
+    for name in WEIGHTS_FILES:
+        if not (figure.weights / name).is_file():
+            hf_hub_download(
+                WEIGHTS_REPO[0], f"{WEIGHTS_FOLDER}/{name}", revision=WEIGHTS_REPO[1], local_dir=figure.weights.parent
+            )
+    if sha256(model) != WEIGHTS_SHA256:
+        model.unlink()
+        sys.exit("The Figure model does not match the expected checksum. Run setup again.")
+
+
 def download_models() -> None:
     """Runs inside the virtual environment."""
     sys.path.insert(0, str(ROOT / "backend"))
@@ -158,13 +192,19 @@ def main() -> None:
     parser.add_argument("--torch-index", help="install PyTorch from another package index, such as a mirror")
     parser.add_argument("--skip-frontend", action="store_true")
     parser.add_argument("--full-3d", action="store_true", help="also install Full 3D (Windows with an NVIDIA GPU)")
+    parser.add_argument("--figure", action="store_true", help="also install the Figure preset (NVIDIA GPU)")
     parser.add_argument("--models-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--full-3d-only", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--figure-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.models_only:
         return download_models()
     if args.full_3d_only:
         return download_full_3d()
+    if args.figure_only:
+        return download_figure()
+    if args.figure and args.cpu:
+        sys.exit("Figure needs an NVIDIA GPU.")
     if args.full_3d and (os.name != "nt" or args.cpu):
         sys.exit("Full 3D is set up only for Windows with an NVIDIA GPU.")
 
@@ -180,6 +220,10 @@ def main() -> None:
     run(VENV_PYTHON, __file__, "--models-only")
     if args.full_3d:
         run(VENV_PYTHON, __file__, "--full-3d-only")
+    if args.figure:
+        run(*pip, f"torchvision=={TORCHVISION_VERSION}", "--index-url", index)
+        run(*pip, "-r", ROOT / "backend" / "requirements-figure.txt")
+        run(VENV_PYTHON, __file__, "--figure-only")
 
     if not args.skip_frontend:
         npm = shutil.which("npm")

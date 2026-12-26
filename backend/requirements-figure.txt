@@ -1,0 +1,4 @@
+# Extra packages for the optional Figure preset (`python scripts/install.py --figure`).
+# torchvision is installed beside PyTorch, from the same index.
+diffusers==0.37.1
+opencv-python-headless==5.1.0.95

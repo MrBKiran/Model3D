@@ -1,4 +1,4 @@
-export type PresetId = 'draft' | 'standard' | 'full'
+export type PresetId = 'draft' | 'standard' | 'full' | 'figure'
 export type JobState = 'queued' | 'running' | 'ready' | 'failed'
 
 export interface Job {
@@ -25,6 +25,8 @@ export interface Status {
   detail: string
   /** The optional Full 3D program is installed. */
   fullAvailable?: boolean
+  /** The optional Figure model is installed. */
+  figureAvailable?: boolean
 }
 
 export interface NewJob {
@@ -58,6 +60,8 @@ export const STAGE_LABELS: Record<string, string> = {
   extracting_mesh: 'Extracting mesh',
   generating_all_sides: 'Building every side (takes a few minutes)',
   keeping_detail: 'Keeping the fine detail',
+  shaping_figure: 'Shaping the figure (takes a few minutes)',
+  colouring: 'Colouring every side',
   adding_photo_detail: 'Adding photo detail',
   exporting: 'Exporting',
   ready: 'Ready',

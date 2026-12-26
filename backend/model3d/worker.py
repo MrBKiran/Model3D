@@ -13,9 +13,10 @@ from typing import Any, Callable
 from PIL import Image
 
 from . import meshio, texture
-from .config import FULL_3D, PRESETS, Settings, apply_cache_env
+from .config import FIGURE, FULL_3D, PRESETS, Settings, apply_cache_env
 from .db import Store
 from .engine import EngineUnavailable, OutOfMemory, TripoSREngine
+from .hunyuan import Hunyuan
 from .images import frame_on_grey, has_transparency
 from .trellis import Trellis
 
@@ -25,6 +26,9 @@ MIN_FINE_MATCH = 0.9  # below this the photo would sit visibly off the Full 3D s
 FULL_OOM_MESSAGE = (
     "The GPU ran out of memory in Full 3D. Close other GPU apps and try again, or use Standard. "
     "Your photo was kept."
+)
+FIGURE_OOM_MESSAGE = (
+    "This computer ran out of memory making the figure. Close other apps and try again. Your photo was kept."
 )
 OOM_MESSAGE = (
     "The GPU ran out of memory, even with the Draft preset. Close other GPU apps and try again. "
@@ -153,7 +157,8 @@ def build_full_3d(
 
 
 def process_job(
-    store: Store, engine, job: dict[str, Any], remove_background: Callable | None = None, full: Trellis | None = None
+    store: Store, engine, job: dict[str, Any], remove_background: Callable | None = None, full: Trellis | None = None,
+    hunyuan: Hunyuan | None = None,
 ) -> None:
     """Turn one claimed job into model.glb, or mark it failed. Never raises."""
     if remove_background is None:
@@ -175,10 +180,9 @@ def process_job(
     try:
         with Image.open(directory / "input.png") as source:
             image = source.copy()
-        whole = job["preset"] == FULL_3D
         # Background removal happens at most once: never on an already isolated image.
-        # Full 3D cannot work with a background: it would model the whole rectangle.
-        if (job["remove_background"] or whole) and not has_transparency(image):
+        # Full 3D and Figure cannot work with a background: they would model the whole rectangle.
+        if (job["remove_background"] or job["preset"] in (FULL_3D, FIGURE)) and not has_transparency(image):
             image = timed("removing_background", lambda: remove_background(image))
             image.save(directory / "cutout.png")
 
@@ -199,7 +203,18 @@ def process_job(
                 vertices=vertex_count, triangles=triangle_count, stats=stats, error=None,
             )
 
-        if whole:
+        if job["preset"] == FIGURE:
+            from . import figure  # inside: it needs packages the other presets do not
+
+            seed = secrets.randbelow(2**31)
+            data, drawn, match, added = figure.build_figure(
+                hunyuan or Hunyuan(store.settings), engine, image, directory, timed, seed
+            )
+            saved = timed("exporting", lambda: save(data, drawn))
+            finish(saved, FIGURE, None, match, seed=seed, photo_detail=added)
+            return
+
+        if job["preset"] == FULL_3D:
             seed = secrets.randbelow(2**31)  # a new one each time, so trying again differs
             engine.offload()  # the other program needs all of the GPU memory
             try:
@@ -256,7 +271,8 @@ def process_job(
         saved = timed("exporting", export)
         finish(saved, preset.name, engine.peak_memory_mb(), textured.outline_match if textured else None)
     except OutOfMemory:
-        _fail(store, job_id, FULL_OOM_MESSAGE if job["preset"] == FULL_3D else OOM_MESSAGE)
+        messages = {FULL_3D: FULL_OOM_MESSAGE, FIGURE: FIGURE_OOM_MESSAGE}
+        _fail(store, job_id, messages.get(job["preset"], OOM_MESSAGE))
     except ValueError as error:  # messages raised for the user, such as "no subject found"
         log.warning("Job %s failed: %s", job_id, error)
         _fail(store, job_id, str(error))
