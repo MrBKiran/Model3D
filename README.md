@@ -44,16 +44,16 @@ says so on the model. Closing other GPU apps frees memory.
 
 Draft and Standard colour what the photo shows and only estimate the rest. **Full 3D**
 uses [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) through
-[trellis.cpp](https://github.com/pwilkin/trellis.cpp) to build the whole object with
-textures, then lays your photo's own detail over the side it shows.
+[trellis.cpp](https://github.com/pwilkin/trellis.cpp) to build the whole object in colour.
 
 ```bash
 py -3.12 scripts/install.py --full-3d   # Windows with an NVIDIA GPU, about 10 GB more
 ```
 
 Restart the app, choose **Full 3D** and press Generate. Allow several minutes per picture.
-It builds at resolution 1024 (about 300,000 triangles); if the GPU runs out of memory it
-falls back to 512 (about 150,000).
+It builds at resolution 1024, or at 512 if the GPU runs out of memory. The program's own
+model is cut down to 150,000 to 300,000 triangles, which loses small parts, so the app
+simplifies the raw mesh itself to about 1,000,000 triangles with a colour per vertex.
 
 What to expect:
 
@@ -120,6 +120,7 @@ for what has been run for real and what has not.
 - `backend/model3d/texture.py`: finds where the camera stood and puts the photo's own
   pixels on the side it shows. Hidden sides keep the network's colours. Local app only.
 - `backend/model3d/trellis.py`: runs the optional Full 3D program.
+- `backend/model3d/detail.py`: simplifies Full 3D's raw mesh and puts it the right way round.
 - `frontend/src/engine/`: the same pipeline in a web worker with ONNX Runtime Web.
 - `frontend/src/theme/`: the Astryx theme. See [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -134,6 +135,7 @@ for what has been run for real and what has not.
 | [Astryx](https://github.com/meta/astryx) | Design system | MIT |
 | Figtree font (ships with Astryx's theme) | Interface text | SIL OFL 1.1 |
 | FastAPI, PyTorch, trimesh, scikit-image | Server and worker | MIT or BSD |
+| [fast-simplification](https://github.com/pyvista/fast-simplification) | Simplifying Full 3D meshes | MIT |
 | [TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B), [trellis.cpp](https://github.com/pwilkin/trellis.cpp) | Full 3D (optional) | MIT |
 | DINOv3, inside the [Full 3D model set](https://huggingface.co/ilintar/trellis2-gguf) | Full 3D's image reader | [DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) (free to use, not open source) |
 

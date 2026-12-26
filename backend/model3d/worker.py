@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from PIL import Image
 
-from . import meshio, texture
+from . import detail, meshio, texture
 from .config import FULL_3D, PRESETS, Settings, apply_cache_env
 from .db import Store
 from .engine import EngineUnavailable, OutOfMemory, TripoSREngine
@@ -69,7 +69,7 @@ class Status:
 def build_full_3d(
     full: Trellis, image: Image.Image, directory, timed, seed: int
 ) -> tuple[bytes, tuple, float | None, bool, int]:
-    """Every side of the object from TRELLIS.2, then the photo itself on the side it shows.
+    """Every side of the object from TRELLIS.2, keeping as much fine detail as we can.
 
     Returns (GLB bytes, (vertices, faces, colours) for the thumbnail, outline match, whether
     the photo was laid on, the resolution used).
@@ -89,6 +89,23 @@ def build_full_3d(
             if attempt == len(resolutions) - 1:
                 raise
     data = raw.read_bytes()
+
+    def keep_detail():
+        try:
+            coarse = meshio.read_textured_glb(data)
+            if coarse is None:
+                return None
+            vertices, faces, colors = detail.from_raw(raw.with_suffix(".ply"), coarse[0])
+            # A few triangles of the raw mesh may still face inwards: draw both sides.
+            return meshio.write_glb(vertices, faces, colors, double_sided=True), (vertices, faces, colors)
+        except Exception:  # without it the program's own smaller model still stands
+            log.warning("The full 3D model keeps the program's own mesh\n%s", traceback.format_exc())
+            return None
+
+    detailed = timed("keeping_detail", keep_detail) if raw.with_suffix(".ply").is_file() else None
+    if detailed:
+        raw.unlink()
+        return detailed[0], detailed[1], None, False, resolution
 
     def add_photo_detail():
         try:

@@ -39,6 +39,7 @@ def write_glb(
     normals: np.ndarray | None = None,
     uvs: np.ndarray | None = None,
     texture: Image.Image | None = None,
+    double_sided: bool = False,
 ) -> bytes:
     """`texture` with `uvs` adds a photo texture; it is multiplied by the vertex colours."""
     if len(faces) == 0 or len(vertices) == 0:
@@ -72,6 +73,8 @@ def write_glb(
         "name": "vertex-colour",
         "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 0.85},
     }
+    if double_sided:
+        material["doubleSided"] = True
     extra: dict = {}
     if texture is not None and uvs is not None:
         attributes["TEXCOORD_0"] = len(accessors)

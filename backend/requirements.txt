@@ -5,6 +5,7 @@ python-multipart==0.0.37
 pillow==13.0.0
 numpy==2.5.5
 trimesh==5.2.6
+fast-simplification==0.2.0
 scikit-image==0.26.0
 rembg==2.0.98
 onnxruntime==1.32.0

@@ -10,7 +10,7 @@ import trimesh
 from PIL import Image
 
 from conftest import FakeEngine, photo, submit
-from model3d import meshio, texture
+from model3d import detail, meshio, texture
 from model3d.trellis import CASCADE_FILES, MODEL_FILES, Trellis
 from model3d.worker import FULL_OOM_MESSAGE, process_job
 from test_texture import l_shape, render
@@ -107,6 +107,61 @@ def test_full_3d_job(client, settings, store, tmp_path):
     assert meshio.validate_glb(served)[1] == job["triangles"]
     assert next(iter(trimesh.load(BytesIO(served), file_type="glb").geometry.values())).visual.uv is not None
     assert Image.open(BytesIO(client.get(f"/api/jobs/{job_id}/thumbnail").content)).size == (256, 256)
+
+
+def raw_and_coarse(tmp_path):
+    """A torus written like trellis-cli does it: a small GLB and a fine PLY on other axes."""
+    fine = trimesh.creation.torus(major_radius=1.0, minor_radius=0.3, major_sections=300, minor_sections=100)
+    coarse = trimesh.creation.torus(major_radius=1.0, minor_radius=0.3, major_sections=60, minor_sections=30)
+    stretch = np.array([0.5, 0.35, 0.4], np.float32)  # no two directions alike
+    y_up = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], np.float32)
+
+    def placed(mesh):
+        points = np.asarray(mesh.vertices, np.float32).copy()
+        points[:, 2] += 0.3 * np.clip(points[:, 0] - 0.4, 0, None) ** 2  # a bend that only one turn lines up
+        return points * stretch
+
+    faces = np.asarray(fine.faces).copy()
+    backwards = np.random.default_rng(0).random(len(faces)) < 0.4
+    faces[backwards] = faces[backwards][:, ::-1]
+    raw = trimesh.Trimesh(placed(fine), faces, process=False)
+    raw.visual.vertex_colors = np.tile(np.array([200, 30, 30, 255], np.uint8), (len(raw.vertices), 1))
+    raw.export(tmp_path / "full.ply")
+    small = placed(coarse) @ y_up.T
+    uvs = np.zeros((len(small), 2), np.float32)
+    data = meshio.write_glb(small, coarse.faces, np.ones_like(small), uvs=uvs, texture=Image.new("RGB", (8, 8)))
+    return tmp_path / "full.ply", data, small
+
+
+def test_fine_detail_is_kept_from_the_raw_mesh(tmp_path):
+    ply, _, small = raw_and_coarse(tmp_path)
+
+    vertices, faces, colors = detail.from_raw(ply, small, target=20_000)
+
+    assert 15_000 < len(faces) <= 20_100  # far finer than the 3,600 of the small model
+    assert np.allclose(vertices.min(axis=0), small.min(axis=0), atol=0.01)
+    assert np.allclose(vertices.max(axis=0), small.max(axis=0), atol=0.01)
+    assert np.allclose(colors, np.array([200, 30, 30]) / 255, atol=0.02)
+    mesh = trimesh.Trimesh(vertices, faces, process=False)
+    assert mesh.is_winding_consistent and mesh.volume > 0  # every triangle faces outwards
+
+
+@needs_scripts
+def test_full_3d_job_uses_the_raw_mesh(client, settings, store, tmp_path):
+    ply, data, _ = raw_and_coarse(tmp_path)
+    (tmp_path / "result.glb").write_bytes(data)
+    install(
+        settings, tmp_path,
+        f"shutil.copy({str(tmp_path / 'result.glb')!r}, sys.argv[2]); "
+        f"shutil.copy({str(ply)!r}, sys.argv[2][:-4] + '.ply')",
+    )
+    job_id = submit(client, photo(fmt="PNG", transparent=True), preset="full").json()["id"]
+
+    process_job(store, FakeEngine(), store.claim_next())
+
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["state"] == "ready", job["error"]
+    assert job["triangles"] > 50_000 and "keeping_detail" in job["stats"]["seconds"]
 
 
 @needs_scripts

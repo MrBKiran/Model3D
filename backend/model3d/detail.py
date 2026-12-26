@@ -1,0 +1,128 @@
+"""Keep the fine detail of a Full 3D model.
+
+trellis-cli writes a small textured GLB (150k or 300k triangles) and, next to it, the raw
+mesh it was made from: millions of triangles with a colour per vertex. The small one has
+lost bolts, teeth and seams that the raw one still has. So the app simplifies the raw mesh
+itself, far less harshly. The raw mesh comes with its own axes, stray fragments and
+triangles facing either way, which are put right here.
+"""
+
+from __future__ import annotations
+
+from itertools import permutations, product
+from pathlib import Path
+
+import fast_simplification
+import numpy as np
+import trimesh
+from scipy import ndimage
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+
+from .texture import surface_samples
+
+TARGET_FACES = 1_000_000  # about 30 MB as a GLB, which a laptop's browser still turns smoothly
+FRAGMENT_FACES = 500  # loose pieces smaller than this are noise from the shape decoder
+GRID = 384  # voxels used to tell the outside of the model from its inside
+
+
+def from_raw(path: Path, reference: np.ndarray, target: int = TARGET_FACES):
+    """(vertices, faces, colours) from the raw PLY, placed like the `reference` vertices."""
+    mesh = trimesh.load(path, process=False)
+    vertices = np.asarray(mesh.vertices, dtype=np.float32)
+    faces = np.asarray(mesh.faces, dtype=np.int64)
+    if mesh.visual.kind != "vertex" or len(faces) == 0:
+        raise ValueError("The raw mesh has no vertex colours or no triangles.")
+    colors = np.asarray(mesh.visual.vertex_colors, dtype=np.float32)[:, :3] / 255.0
+
+    if len(faces) > target:
+        points, fewer = fast_simplification.simplify(vertices, faces, target_reduction=1 - target / len(faces))
+        points, faces = points.astype(np.float32), fewer.astype(np.int64)
+        colors = colors[cKDTree(vertices).query(points, workers=-1)[1]]
+        vertices = points
+    vertices, faces, colors = drop_fragments(vertices, faces, colors)
+    vertices = match_axes(vertices, reference)
+    return vertices, orient_outwards(vertices, faces), colors
+
+
+def drop_fragments(vertices, faces, colors, smallest: int = FRAGMENT_FACES):
+    links = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]]])
+    graph = coo_matrix((np.ones(len(links), dtype=np.int8), (links[:, 0], links[:, 1])), shape=(len(vertices),) * 2)
+    _, label = connected_components(graph, directed=False)
+    sizes = np.bincount(label[faces[:, 0]], minlength=label.max() + 1)
+    kept = faces[sizes[label[faces[:, 0]]] >= min(smallest, sizes.max())]
+    used, faces = np.unique(kept, return_inverse=True)
+    return vertices[used], faces.reshape(-1, 3), colors[used]
+
+
+def _turns():
+    """The 24 ways of laying one set of axes on another without mirroring."""
+    for order in permutations(range(3)):
+        for signs in product((1, -1), repeat=3):
+            turn = np.zeros((3, 3), dtype=np.float32)
+            turn[range(3), order] = signs
+            if np.linalg.det(turn) > 0:
+                yield turn
+
+
+def match_axes(vertices: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    """Turn, scale and move `vertices` onto `reference`, a coarser copy of the same shape."""
+
+    def box(points):
+        low, high = points.min(axis=0), points.max(axis=0)
+        return (low + high) / 2, max(float((high - low).max()), 1e-9)
+
+    centre, size = box(vertices)
+    goal_centre, goal_size = box(reference)
+    unit = (vertices - centre) / size
+    goal = ((reference - goal_centre) / goal_size)[:: max(1, len(reference) // 3000)]
+    tree = cKDTree(unit[:: max(1, len(unit) // 100_000)])
+    turn = min(_turns(), key=lambda t: float(np.mean(tree.query(goal @ t)[0])))
+    return ((unit @ turn.T) * goal_size + goal_centre).astype(np.float32)
+
+
+def orient_outwards(vertices: np.ndarray, faces: np.ndarray, grid: int = GRID) -> np.ndarray:
+    """Make each triangle face the open air, so that the model is lit and drawn correctly."""
+    low = vertices.min(axis=0)
+    cell = float((vertices.max(axis=0) - low).max()) / (grid - 16)
+
+    def voxel(points):
+        return tuple(np.clip(np.floor((points - low) / cell).astype(np.int64) + 8, 0, grid - 1).T)
+
+    solid = np.zeros((grid,) * 3, dtype=bool)
+    solid[voxel(vertices)] = True
+    solid[voxel(surface_samples(vertices, faces, None, count=2_000_000)[0])] = True
+    solid = ndimage.binary_dilation(solid)  # close pin-holes, so the air does not leak inside
+    air, _ = ndimage.label(~solid)
+    outside = air == air[0, 0, 0]
+
+    corners = vertices[faces]
+    centres = corners.mean(axis=1)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    score = np.zeros(len(faces), dtype=np.int8)
+    for reach in (2.5, 4.0, 8.0, 16.0):
+        score += outside[voxel(centres + normals * reach * cell)]
+        score -= outside[voxel(centres - normals * reach * cell)]
+
+    faces = faces.copy()
+    faces[score < 0] = faces[score < 0][:, ::-1]
+    # Where both sides look alike (thin parts, deep gaps), agree with the neighbours that do not.
+    unsure = score == 0
+    for _ in range(3):
+        if not unsure.any():
+            break
+        around = np.zeros((len(vertices), 3), dtype=np.float32)  # summed normals of the settled faces
+        sure = faces[~unsure]
+        a, b, c = (vertices[sure[:, i]] for i in range(3))
+        normal = np.cross(b - a, c - a)
+        for i in range(3):
+            np.add.at(around, sure[:, i], normal)
+        picked = faces[unsure]
+        a, b, c = (vertices[picked[:, i]] for i in range(3))
+        agree = (np.cross(b - a, c - a) * around[picked].sum(axis=1)).sum(axis=1)
+        picked[agree < 0] = picked[agree < 0][:, ::-1]
+        faces[unsure] = picked
+        unsure[unsure] = agree == 0
+    return faces
